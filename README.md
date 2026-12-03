@@ -165,6 +165,36 @@ npm run test:integration   # requires CQL_LS_JAR_PATH pointing at a real jar
 | `npm run smoke` | End-to-end MCP stdio smoke (requires `CQL_LS_JAR_PATH`) |
 | `npm run test:e2e` | Restricted-network E2E: docker compose with an internal network, a private Reposilite mirror, squid and a TLS-intercepting proxy (needs Docker; scenario B downloads from the real Maven Central) |
 
+### Test content
+
+`test/content/` is a git submodule of
+[cql-test-content](https://github.com/cqframework/cql-test-content), a
+shared IG-layout CQL project with documented expected results
+(`test/content/EXPECTED.md`). The integration test
+`test/integration/testContent.integration.test.ts` runs the tools against
+it. The submodule is pinned to a commit and isn't in the npm package. See
+[ADR-0001][test-content-adr].
+
+```sh
+git submodule update --init
+```
+
+The test content suite skips when the jar, Java or `test/content/ig.ini` is
+missing, so a checkout without the submodule still passes.
+
+To try the content by hand, start the server from source with the submodule
+as its workspace:
+
+```sh
+CQL_MCP_WORKSPACE=<repo>/test/content CQL_LS_VERSION=5.1.0 \
+  node dist/src/index.js
+# or use a local jar instead of CQL_LS_VERSION
+CQL_MCP_WORKSPACE=<repo>/test/content CQL_LS_JAR_PATH=<path-to-jar> \
+  node dist/src/index.js
+```
+
+[test-content-adr]: https://github.com/cqframework/cql-test-content/blob/main/docs/adr/0001-shared-test-content-as-pinned-submodule.md
+
 ## Smoke test
 
 ```sh
@@ -342,6 +372,9 @@ it only when a task matches its description. It isn't in the npm package, so ins
 ## Design decisions
 
 Architecture decision records live in [`docs/adr/`](docs/adr/).
+
+The shared test content is pinned as a submodule; the reasoning is in
+cql-test-content [ADR-0001][test-content-adr].
 
 ## License
 
