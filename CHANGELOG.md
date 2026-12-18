@@ -8,13 +8,29 @@ releases are distributed as tarballs attached to
 
 ## [Unreleased]
 
+### Added
+
+- An integration test that validates every library and runs every suite in the
+  [cql-test-content](https://github.com/cqframework/cql-test-content) repository, added as the
+  `test/content` submodule. It skips without the language server jar, Java or the submodule; clone
+  with `--recurse-submodules` (or run `git submodule update --init`) to include it
+  ([#6](https://github.com/cqframework/cql-mcp/issues/6)).
+
+### Changed
+
+- The nightly restricted-network E2E run skips the scenario that downloads from the real Maven
+  Central, which rate-limits shared GitHub runners; release tags and manual runs still include it.
+  That scenario is retried once when Central answers 429 or 503
+  ([#8](https://github.com/cqframework/cql-mcp/issues/8)).
+
 ### Fixed
 
 - A resume (`cql_debug_continue`, `cql_debug_next`, `cql_debug_step_in`, `cql_debug_step_out`) no
   longer waits out `timeoutMs` and reports `timeout` when the debug session has already ended. The
   `terminated`/`exited` events a failed launch sends before its `launch` response are no longer
   missed, a socket close or `exited` now ends a waiting resume, and the first resume after a
-  session ended returns its terminated result (with `errors`) instead of "not active". When the
+  session that ended after `cql_debug_start` returned gives its terminated result (with `errors`)
+  instead of "not active". When the
   launch itself fails, `cql_debug_start` returns `active: false` with that terminated result
   instead of `active: true` ([#3](https://github.com/cqframework/cql-mcp/issues/3)).
 - Java detection no longer waits indefinitely on a slow or hung `java`: each `java -version` probe
