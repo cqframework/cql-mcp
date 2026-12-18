@@ -5,9 +5,12 @@ import * as path from 'node:path';
 import {
   collectJavaCandidates,
   findJavaRuntime,
+  JAVA_PROBE_TIMEOUT_MS,
   parseJavaMajorVersion,
+  readJavaMajorVersion,
   resolveJavaBinary,
   whichInPath,
+  type JavaProbeSpawn,
 } from '../../../src/jvm/javaLocator.js';
 import { onPosix, onWindows } from '../../helpers/platform.js';
 
@@ -125,6 +128,8 @@ describe('jvm/javaLocator', () => {
   describe('findJavaRuntime', () => {
     // Only exercised when a real JDK >= 17 exists on this machine.
     it('detects the real JDK when present (integration-gated)', function () {
+      // Starts a real JVM: a cold start on a busy CI runner can take well over mocha's 15 s default.
+      this.timeout(60000);
       if (process.env.CQL_MCP_SKIP_JAVA) {
         this.skip();
       }
@@ -135,6 +140,103 @@ describe('jvm/javaLocator', () => {
       }
       expect(runtime.version).to.be.greaterThanOrEqual(17);
       expect(fs.existsSync(runtime.javaPath)).to.equal(true);
+    });
+  });
+
+  describe('java -version probe timeout', () => {
+    const timedOut = (): { error: Error } => {
+      const err = new Error('spawnSync java ETIMEDOUT') as NodeJS.ErrnoException;
+      err.code = 'ETIMEDOUT';
+      return { error: err };
+    };
+    const jdk17 = { stdout: '', stderr: 'openjdk version "17.0.17" 2025-10-21' };
+
+    function captureStderr<T>(fn: () => T): { result: T; output: string } {
+      const original = process.stderr.write.bind(process.stderr);
+      let output = '';
+      process.stderr.write = ((chunk: string | Uint8Array) => {
+        output += String(chunk);
+        return true;
+      }) as typeof process.stderr.write;
+      try {
+        return { result: fn(), output };
+      } finally {
+        process.stderr.write = original;
+      }
+    }
+
+    it('passes the default timeout to spawnSync', () => {
+      let seen: number | undefined;
+      const spawn: JavaProbeSpawn = (_cmd, _args, options) => {
+        seen = options.timeout;
+        return jdk17;
+      };
+      expect(readJavaMajorVersion('java', { spawn })).to.equal(17);
+      expect(seen).to.equal(JAVA_PROBE_TIMEOUT_MS);
+      expect(JAVA_PROBE_TIMEOUT_MS).to.be.greaterThanOrEqual(30_000);
+    });
+
+    it('passes a caller-supplied timeout to spawnSync', () => {
+      let seen: number | undefined;
+      const spawn: JavaProbeSpawn = (_cmd, _args, options) => {
+        seen = options.timeout;
+        return jdk17;
+      };
+      readJavaMajorVersion('java', { spawn, timeoutMs: 1234 });
+      expect(seen).to.equal(1234);
+    });
+
+    it('a probe that times out returns null and logs a warning naming the binary', () => {
+      const { result, output } = captureStderr(() =>
+        readJavaMajorVersion('/opt/slow/bin/java', { spawn: timedOut, timeoutMs: 500 }),
+      );
+      expect(result).to.equal(null);
+      expect(output).to.contain('[warn] Java probe timed out after 500 ms');
+      expect(output).to.contain('/opt/slow/bin/java');
+    });
+
+    it('other spawn errors return null without a warning', () => {
+      const spawn: JavaProbeSpawn = () => {
+        const err = new Error('spawn java ENOENT') as NodeJS.ErrnoException;
+        err.code = 'ENOENT';
+        return { error: err };
+      };
+      const { result, output } = captureStderr(() => readJavaMajorVersion('java', { spawn }));
+      expect(result).to.equal(null);
+      expect(output).to.equal('');
+    });
+
+    it('a real process that outlives the timeout is reported as timed out (real spawnSync)', function () {
+      // Node stands in for a slow java: no process starts within 1 ms, so spawnSync kills it and
+      // reports ETIMEDOUT. This checks the real error shape the probe relies on, on every platform.
+      this.timeout(10000);
+      const { result, output } = captureStderr(() =>
+        readJavaMajorVersion(process.execPath, { timeoutMs: 1 }),
+      );
+      expect(result).to.equal(null);
+      expect(output).to.contain('Java probe timed out after 1 ms');
+    });
+
+    it('findJavaRuntime skips a timed-out candidate for a later valid one', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'java-probe-'));
+      try {
+        const slow = path.join(dir, 'slow-java');
+        const good = path.join(dir, 'good-java');
+        fs.writeFileSync(slow, '');
+        fs.writeFileSync(good, '');
+        const called: string[] = [];
+        const spawn: JavaProbeSpawn = (cmd) => {
+          called.push(cmd);
+          return cmd === path.resolve(slow) ? timedOut() : jdk17;
+        };
+        const { result } = captureStderr(() =>
+          findJavaRuntime(undefined, { candidates: [slow, good], spawn, timeoutMs: 10 }),
+        );
+        expect(result).to.deep.equal({ javaPath: path.resolve(good), version: 17 });
+        expect(called).to.deep.equal([path.resolve(slow), path.resolve(good)]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     });
   });
 });
