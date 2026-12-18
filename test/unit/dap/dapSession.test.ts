@@ -372,6 +372,11 @@ describe('dap/dapSession', () => {
 
     setup.server.end();
     await waitUntil(() => !setup.session.isActive);
+    // The first resume after the session ended reports how it ended (cql-mcp#3)...
+    const ev = await setup.session.continue(1);
+    expect(ev.event).to.equal('terminated');
+    expect(ev.note).to.equal('terminated (no breakpoints set)');
+    // ...and only that one; after it the session is simply not active.
     let message = '';
     try {
       await setup.session.continue(1);
@@ -698,6 +703,166 @@ describe('dap/dapSession — launch defaults and termination reporting', () => {
     expect(ev).to.deep.equal({ event: 'terminated' });
     expect(setup.ls.executeCalls).to.have.length(0);
     await ackRequest(setup, 'disconnect', 9305);
+  });
+});
+
+describe('dap/dapSession — a session that has already ended (cql-mcp#3)', () => {
+  async function expectNotActive(p: Promise<unknown>): Promise<void> {
+    let message = '';
+    try {
+      await p;
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).to.contain('debug session not active');
+  }
+
+  it('start() returns the terminated result when terminated/exited arrive before the launch response', async () => {
+    const setup = makeFakeDap({ resumeTimeoutMs: 10_000 });
+    const startP = setup.session.start({ cqlFile: '/x/lib.cql' });
+    await ackRequest(setup, 'initialize', 9001);
+    await waitUntil(() => setup.sent.some((m) => (m as { command?: string }).command === 'configurationDone'));
+    // The LS's failed launch sends these before it answers `launch`.
+    setup.write({ seq: 9002, type: 'event', event: 'terminated', body: {} });
+    setup.write({ seq: 9003, type: 'event', event: 'exited', body: { exitCode: 1 } });
+    await ackRequest(setup, 'launch', 9004);
+    await ackRequest(setup, 'configurationDone', 9005);
+    const ended = await startP;
+    expect(setup.session.isActive).to.equal(false);
+    expect(ended?.event).to.equal('terminated');
+    expect(ended?.note).to.equal('terminated (no breakpoints set)');
+    // The session releases the connection by itself.
+    await ackRequest(setup, 'disconnect', 9006);
+
+    // Reported by start, so a resume does not report it again, and does not wait for a timeout.
+    const t0 = Date.now();
+    await expectNotActive(setup.session.continue(1));
+    expect(Date.now() - t0).to.be.lessThan(1000);
+  });
+
+  it('start() resolves to undefined when the session launched normally', async () => {
+    const setup = makeFakeDap({ resumeTimeoutMs: 10_000 });
+    const startP = setup.session.start({ cqlFile: '/x/lib.cql' });
+    await ackRequest(setup, 'initialize', 9001);
+    await ackRequest(setup, 'launch', 9002);
+    await ackRequest(setup, 'configurationDone', 9003);
+    expect(await startP).to.equal(undefined);
+    expect(setup.session.isActive).to.equal(true);
+  });
+
+  it('start() returns the launch errors when breakpoints were set and the session ended during launch', async () => {
+    const setup = makeFakeDap({ resumeTimeoutMs: 10_000 });
+    setup.ls.executeResponse = {
+      results: [{ libraryName: 'lib', expressions: [{ name: 'Error', value: 'Could not resolve library' }] }],
+      logs: [],
+    };
+    // launchErrors opens the file, so it must exist.
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dap-ended-')));
+    const cqlFile = path.join(dir, 'lib.cql');
+    fs.writeFileSync(cqlFile, "library lib version '1.0.0'\n\ndefine \"A\":\n  1\n");
+    after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const startP = setup.session.start({ cqlFile, breakpoints: [3] });
+    await ackRequest(setup, 'initialize', 9001);
+    await ackRequest(setup, 'setBreakpoints', 9002, { breakpoints: [{ id: 1, verified: true, line: 3 }] });
+    await waitUntil(() => setup.sent.some((m) => (m as { command?: string }).command === 'configurationDone'));
+    setup.write({ seq: 9003, type: 'event', event: 'terminated', body: {} });
+    await ackRequest(setup, 'launch', 9004);
+    await ackRequest(setup, 'configurationDone', 9005);
+
+    const ev = await startP;
+    expect(ev?.event).to.equal('terminated');
+    expect(ev?.note).to.contain('terminated without stopping');
+    expect(ev?.errorsUnavailable).to.equal(undefined);
+    expect(ev?.errors).to.deep.equal(['Could not resolve library']);
+    await ackRequest(setup, 'disconnect', 9006);
+    await expectNotActive(setup.session.continue(1));
+  });
+
+  it('a resume returns the retained result once when the socket closes after start returned', async () => {
+    const setup = makeFakeDap({ resumeTimeoutMs: 10_000 });
+    await startSession(setup);
+    setup.server.end();
+    await waitUntil(() => !setup.session.isActive);
+    const ev = await setup.session.continue(1);
+    expect(ev.event).to.equal('terminated');
+    expect(ev.note).to.equal('terminated (no breakpoints set)');
+    await expectNotActive(setup.session.continue(1));
+  });
+
+  it('resolves at once when the socket closes while a resume is waiting', async () => {
+    const setup = makeFakeDap({ resumeTimeoutMs: 10_000 });
+    await startSession(setup);
+    const t0 = Date.now();
+    const promise = setup.session.continue(1);
+    await ackRequest(setup, 'continue', 9300);
+    setup.server.end();
+    const ev = await promise;
+    expect(Date.now() - t0).to.be.lessThan(1000);
+    expect(ev.event).to.equal('terminated');
+    expect(ev.note).to.equal('terminated (no breakpoints set)');
+    expect(setup.session.isActive).to.equal(false);
+    // Already reported by the resume above, so it is not reported again.
+    await expectNotActive(setup.session.continue(1));
+  });
+
+  it('resolves at once when the socket closes before the resume request is answered', async () => {
+    const setup = makeFakeDap({ resumeTimeoutMs: 10_000 });
+    await startSession(setup);
+    const promise = setup.session.continue(1);
+    await waitUntil(() => setup.sent.some((m) => (m as { command?: string }).command === 'continue'));
+    setup.server.end();
+    const ev = await promise;
+    expect(ev.event).to.equal('terminated');
+  });
+
+  it('treats exited alone as the end of the session during a resume', async () => {
+    const setup = makeFakeDap({ resumeTimeoutMs: 10_000 });
+    await startSession(setup);
+    const promise = setup.session.continue(1);
+    await ackRequest(setup, 'continue', 9300);
+    setup.write({ seq: 9301, type: 'event', event: 'exited', body: { exitCode: 1 } });
+    const ev = await promise;
+    expect(ev.event).to.equal('terminated');
+    expect(setup.session.isActive).to.equal(false);
+    await ackRequest(setup, 'disconnect', 9302);
+    await expectNotActive(setup.session.continue(1));
+  });
+
+  it('applies to every resume op, and other ops still say not active', async () => {
+    const setup = makeFakeDap({ resumeTimeoutMs: 10_000 });
+    await startSession(setup);
+    setup.server.end();
+    await waitUntil(() => !setup.session.isActive);
+    await expectNotActive(setup.session.scopes(1));
+    await expectNotActive(setup.session.evaluate('1'));
+    // The retained result survives the non-resume calls above and is consumed by the step.
+    expect((await setup.session.next(1)).event).to.equal('terminated');
+    await expectNotActive(setup.session.stepIn(1));
+  });
+
+  it('stop() discards the retained result', async () => {
+    const setup = makeFakeDap({ resumeTimeoutMs: 10_000 });
+    await startSession(setup);
+    setup.server.end();
+    await waitUntil(() => !setup.session.isActive);
+    await setup.session.stop();
+    await expectNotActive(setup.session.continue(1));
+  });
+
+  it('start() discards the retained result of the previous session', async () => {
+    const setup = makeFakeDap({ resumeTimeoutMs: 10_000 });
+    await startSession(setup);
+    setup.server.end();
+    await waitUntil(() => !setup.session.isActive);
+    // The fake factory allows one client, so the second start fails after clearing the old result.
+    let threw = false;
+    try {
+      await setup.session.start({ cqlFile: '/x/lib.cql' });
+    } catch {
+      threw = true;
+    }
+    expect(threw).to.equal(true);
+    await expectNotActive(setup.session.continue(1));
   });
 });
 
