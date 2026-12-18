@@ -25,6 +25,8 @@ interface FakeSession extends Pick<
 > {
   isActive: boolean;
   startedWith: DebugLaunchArgs | null;
+  /** What start() resolves to: a terminated result simulates a session that ended during launch. */
+  startResult: DapStopEvent | undefined;
   bpFile: string | null;
   bpLines: number[];
   evalResults: Array<{ expression: string; frameId?: number; result: string }>;
@@ -34,12 +36,14 @@ function makeFakeSession(): FakeSession {
   return {
     isActive: false,
     startedWith: null,
+    startResult: undefined,
     bpFile: null,
     bpLines: [],
     evalResults: [],
     async start(args) {
       this.startedWith = args;
-      this.isActive = true;
+      this.isActive = this.startResult === undefined;
+      return this.startResult;
     },
     async setBreakpoints(file, lines) {
       this.bpFile = file;
@@ -103,6 +107,36 @@ describe('debugTools', () => {
     const res = await tool.handler({} as never, { cqlFile: '/x/lib.cql' });
     expect(res).to.deep.equal({ active: true });
     expect(session.startedWith?.cqlFile).to.equal('/x/lib.cql');
+  });
+
+  it('cql_debug_start returns active: false with the terminated result when the session ends during launch', async () => {
+    const session = makeFakeSession();
+    session.startResult = {
+      event: 'terminated',
+      note: 'terminated without stopping: no breakpoint was hit.',
+      unverifiedBreakpoints: [],
+      errors: ['Could not resolve library'],
+    };
+    const tool = findTool('cql_debug_start', session);
+    const res = await tool.handler({} as never, { cqlFile: '/x/lib.cql', breakpoints: [3] });
+    expect(res).to.deep.equal({
+      active: false,
+      event: 'terminated',
+      note: 'terminated without stopping: no breakpoint was hit.',
+      unverifiedBreakpoints: [],
+      errors: ['Could not resolve library'],
+    });
+  });
+
+  it('cql_debug_start keeps the version warning when the session ends during launch', async () => {
+    const session = makeFakeSession();
+    session.startResult = { event: 'terminated', note: 'terminated (no breakpoints set)' };
+    const tool = findTool('cql_debug_start', session);
+    const ctx = { process: { executeCommand: async () => ({ languageServer: '4.10.0' }) } };
+    const res = (await tool.handler(ctx as never, { cqlFile: '/x/lib.cql' })) as Record<string, unknown>;
+    expect(res.active).to.equal(false);
+    expect(res.event).to.equal('terminated');
+    expect(res.warning).to.contain('LS 4.10.0');
   });
 
   it('cql_debug_start warns when the language server predates the DebugSession socket-close fix', async () => {

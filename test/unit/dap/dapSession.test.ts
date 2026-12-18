@@ -717,7 +717,7 @@ describe('dap/dapSession — a session that has already ended (cql-mcp#3)', () =
     expect(message).to.contain('debug session not active');
   }
 
-  it('reports terminated, not timeout, when terminated/exited arrive before the launch response', async () => {
+  it('start() returns the terminated result when terminated/exited arrive before the launch response', async () => {
     const setup = makeFakeDap({ resumeTimeoutMs: 10_000 });
     const startP = setup.session.start({ cqlFile: '/x/lib.cql' });
     await ackRequest(setup, 'initialize', 9001);
@@ -727,20 +727,30 @@ describe('dap/dapSession — a session that has already ended (cql-mcp#3)', () =
     setup.write({ seq: 9003, type: 'event', event: 'exited', body: { exitCode: 1 } });
     await ackRequest(setup, 'launch', 9004);
     await ackRequest(setup, 'configurationDone', 9005);
-    await startP;
+    const ended = await startP;
     expect(setup.session.isActive).to.equal(false);
-
-    const t0 = Date.now();
-    const ev = await setup.session.continue(1);
-    expect(Date.now() - t0).to.be.lessThan(1000);
-    expect(ev.event).to.equal('terminated');
-    expect(ev.note).to.equal('terminated (no breakpoints set)');
+    expect(ended?.event).to.equal('terminated');
+    expect(ended?.note).to.equal('terminated (no breakpoints set)');
     // The session releases the connection by itself.
     await ackRequest(setup, 'disconnect', 9006);
+
+    // Reported by start, so a resume does not report it again, and does not wait for a timeout.
+    const t0 = Date.now();
     await expectNotActive(setup.session.continue(1));
+    expect(Date.now() - t0).to.be.lessThan(1000);
   });
 
-  it('returns the launch errors when breakpoints were set and the session ended during launch', async () => {
+  it('start() resolves to undefined when the session launched normally', async () => {
+    const setup = makeFakeDap({ resumeTimeoutMs: 10_000 });
+    const startP = setup.session.start({ cqlFile: '/x/lib.cql' });
+    await ackRequest(setup, 'initialize', 9001);
+    await ackRequest(setup, 'launch', 9002);
+    await ackRequest(setup, 'configurationDone', 9003);
+    expect(await startP).to.equal(undefined);
+    expect(setup.session.isActive).to.equal(true);
+  });
+
+  it('start() returns the launch errors when breakpoints were set and the session ended during launch', async () => {
     const setup = makeFakeDap({ resumeTimeoutMs: 10_000 });
     setup.ls.executeResponse = {
       results: [{ libraryName: 'lib', expressions: [{ name: 'Error', value: 'Could not resolve library' }] }],
@@ -758,14 +768,25 @@ describe('dap/dapSession — a session that has already ended (cql-mcp#3)', () =
     setup.write({ seq: 9003, type: 'event', event: 'terminated', body: {} });
     await ackRequest(setup, 'launch', 9004);
     await ackRequest(setup, 'configurationDone', 9005);
-    await startP;
 
+    const ev = await startP;
+    expect(ev?.event).to.equal('terminated');
+    expect(ev?.note).to.contain('terminated without stopping');
+    expect(ev?.errorsUnavailable).to.equal(undefined);
+    expect(ev?.errors).to.deep.equal(['Could not resolve library']);
+    await ackRequest(setup, 'disconnect', 9006);
+    await expectNotActive(setup.session.continue(1));
+  });
+
+  it('a resume returns the retained result once when the socket closes after start returned', async () => {
+    const setup = makeFakeDap({ resumeTimeoutMs: 10_000 });
+    await startSession(setup);
+    setup.server.end();
+    await waitUntil(() => !setup.session.isActive);
     const ev = await setup.session.continue(1);
     expect(ev.event).to.equal('terminated');
-    expect(ev.note).to.contain('terminated without stopping');
-    expect(ev.errorsUnavailable).to.equal(undefined);
-    expect(ev.errors).to.deep.equal(['Could not resolve library']);
-    await ackRequest(setup, 'disconnect', 9006);
+    expect(ev.note).to.equal('terminated (no breakpoints set)');
+    await expectNotActive(setup.session.continue(1));
   });
 
   it('resolves at once when the socket closes while a resume is waiting', async () => {

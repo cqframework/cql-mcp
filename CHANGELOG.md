@@ -14,8 +14,9 @@ releases are distributed as tarballs attached to
   longer waits out `timeoutMs` and reports `timeout` when the debug session has already ended. The
   `terminated`/`exited` events a failed launch sends before its `launch` response are no longer
   missed, a socket close or `exited` now ends a waiting resume, and the first resume after a
-  session ended returns its terminated result (with `errors`) instead of "not active"
-  ([#3](https://github.com/cqframework/cql-mcp/issues/3)).
+  session ended returns its terminated result (with `errors`) instead of "not active". When the
+  launch itself fails, `cql_debug_start` returns `active: false` with that terminated result
+  instead of `active: true` ([#3](https://github.com/cqframework/cql-mcp/issues/3)).
 
 ## [0.1.0-rc.2] - 2026-11-12
 

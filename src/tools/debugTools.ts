@@ -168,7 +168,9 @@ export function buildDebugTools(session: DapSession): Tool[] {
         'terminologyUri and optionsPath default to <root> and the default-layout paths ' +
         '<root>/input/vocabulary/valueset and <root>/input/cql/cql-options.json (when they exist), as for ' +
         'cql_execute; explicit arguments override. Without rootDir an IG library fails to compile and the ' +
-        'session terminates without stopping.',
+        'session terminates without stopping. If the session ends during launch, the result is ' +
+        '{ active: false } with the terminated result cql_debug_continue would give (event, note, ' +
+        'unverifiedBreakpoints, errors).',
       annotations: STATEFUL,
       inputSchema: {
         cqlFile: z.string().min(1).describe('Absolute path to the .cql file'),
@@ -195,9 +197,11 @@ export function buildDebugTools(session: DapSession): Tool[] {
       },
       handler: async (ctx, args) => {
         const launchArgs = extractLaunchArgs(args);
-        await session.start(launchArgs);
+        const ended = await session.start(launchArgs);
         const warning = debugVersionWarning(await languageServerVersion(ctx));
-        return warning ? { active: true, warning } : { active: true };
+        const result: Record<string, unknown> = ended ? { active: false, ...ended } : { active: true };
+        if (warning) result.warning = warning;
+        return result;
       },
     },
     {
@@ -229,8 +233,8 @@ export function buildDebugTools(session: DapSession): Tool[] {
         'so cql_debug_start can be called again without cql_debug_stop. If it terminates without ever ' +
         'stopping although breakpoints were set, the result has a note, unverifiedBreakpoints, and errors ' +
         '(Error entries from re-running the library with the launch settings); with no breakpoints set the ' +
-        'note is "terminated (no breakpoints set)". If the session already ended before this call (for ' +
-        'example the launch failed), it returns that terminated result at once.',
+        'note is "terminated (no breakpoints set)". If the session ended after cql_debug_start ' +
+        'returned but before this call, it returns that terminated result at once.',
       annotations: STATEFUL,
       inputSchema: {
         threadId: z.number().int().default(1),

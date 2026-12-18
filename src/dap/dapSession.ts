@@ -127,9 +127,10 @@ export class DapSession {
   protected client: DapClient | null = null;
   protected state: SessionState | null = null;
   /**
-   * A session that ended (debuggee terminated, or the socket closed) before any resume reported
-   * it, for example because the launch failed. The next resume returns its terminated result once
-   * instead of "not active"; start() and stop() clear it.
+   * A session that ended (debuggee terminated, or the socket closed) after start() returned but
+   * before any resume reported it. The next resume returns its terminated result once instead of
+   * "not active"; start() and stop() clear it. (A session that ends during launch is reported by
+   * start() itself.)
    */
   protected endedState: SessionState | null = null;
   /**
@@ -165,8 +166,12 @@ export class DapSession {
    * TCP → DAP `initialize` → DAP `launch` → DAP `configurationDone`. The 10s
    * LS-side accept window must be hit by the TCP connect — splitting this into
    * two MCP calls risks the window elapsing between them.
+   *
+   * Resolves to undefined when the session launched and is active. When the
+   * session ended during launch (typically the library failed to compile or evaluate), resolves to
+   * its terminated result instead; that result is reported here only, not by a later resume.
    */
-  async start(args: DebugLaunchArgs): Promise<void> {
+  async start(args: DebugLaunchArgs): Promise<DapStopEvent | undefined> {
     if (this.isActive) {
       throw new Error('debug session already active; call cql_debug_stop first');
     }
@@ -233,14 +238,15 @@ export class DapSession {
       await Promise.all([launchP, cfgP]);
       if (state.ended) {
         // The session ended during launch (typically the library failed to compile or evaluate).
-        // Keep its result for the next resume and release the connection.
+        // Report it from start itself and release the connection.
         log.info('DAP session ended during launch', { cqlFile: args.cqlFile });
-        this.retainEnded(state);
+        this.consumeEnded(state);
         void this.disconnectAndDispose(client);
-        return;
+        return await this.terminatedResult(state);
       }
       this.client = client;
       log.info('DAP session launched', { cqlFile: args.cqlFile });
+      return undefined;
     } catch (err) {
       await client.dispose();
       throw err;
@@ -535,9 +541,9 @@ export class DapSession {
    * a bounded timeout. Timeout is NOT an error: the session stays valid and
    * paused, and the caller may retry the same resume later.
    *
-   * A session that already ended (for example during launch) is reported at
-   * once with its terminated result, and only once: the resume after that
-   * throws "not active" as before.
+   * A session that already ended after start() returned (for example the
+   * socket closed before this call) is reported at once with its terminated
+   * result, and only once: the resume after that throws "not active" as before.
    *
    * Each call captures a generation token (this.resumeGeneration is
    * incremented atomically before any listeners are attached). All settle
