@@ -250,6 +250,38 @@ describe('tools/testPipelineTools', () => {
       }
     });
 
+    it('diffs previous vs latest across re-runs that share a hash (cqframework/cql-mcp#5)', async () => {
+      const root = mkRoot();
+      const cqlFile = path.join(root, 'L.cql');
+      fs.writeFileSync(cqlFile, 'library L version "1.0.0"');
+      try {
+        // Same suite, same case ids -> identical hash; only the results differ.
+        const rerun = async (value: string) => {
+          await runFileTool.handler(
+            mkContext({
+              workspaceRoot: root,
+              fanOutPerQueueItem: true,
+              queue: [{ expressions: [{ name: 'X', value }] }],
+            }),
+            { cqlFile, contextValues: ['p1'], suiteName: 'L' },
+          );
+          await new Promise((r) => setTimeout(r, 5));
+        };
+        await rerun('1');
+        await rerun('2');
+        await rerun('3');
+        const ctx = mkContext({ workspaceRoot: root });
+        const diff = (await diffTool.handler(ctx, {
+          suiteName: 'L',
+          runA: 'previous',
+          runB: 'latest',
+        })) as { changed: Array<{ before: string; after: string }> };
+        expect(diff.changed.map((c) => [c.before, c.after])).to.deep.equal([['2', '3']]);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
     it('diffs two persisted runs (latest vs previous)', async () => {
       const root = mkRoot();
       const cqlFile = path.join(root, 'L.cql');

@@ -35,6 +35,15 @@ describe('testPipeline/diff', () => {
       expect(d.unchangedCount).to.equal(1);
     });
 
+    it('identifies each run by timestamp, since re-runs share a hash (cqframework/cql-mcp#5)', () => {
+      const before = mkRun({ hash: 'same', timestamp: '20260101T000000000Z' });
+      const after = mkRun({ hash: 'same', timestamp: '20260101T000500000Z' });
+      const d = diffRuns(before, after);
+      expect(d.runA).to.equal(d.runB);
+      expect(d.runATimestamp).to.equal('20260101T000000000Z');
+      expect(d.runBTimestamp).to.equal('20260101T000500000Z');
+    });
+
     it('detects added cases (in after only)', () => {
       const before = mkRun({ cases: [] });
       const after = mkRun({

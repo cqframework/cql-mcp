@@ -107,8 +107,8 @@ over the patients instead, with `contextValues` and `modelUri` set to each case'
    and the old `latest` becomes `previous`.
 2. `cql_test_list_runs` (`suiteName`, `limit`) lists the persisted runs, newest first.
 3. `cql_test_diff` with `suiteName`, `runA` set to `previous` and `runB` set to `latest`. For two
-   specific runs, pass a hash prefix (8 or more characters) or a timestamp as listed by
-   `cql_test_list_runs`. Without an earlier run it returns a `no_previous_run` status, not an error.
+   specific runs, pass a timestamp as listed by `cql_test_list_runs`. A hash identifies the suite
+   and its cases, not one run, so a hash prefix is ambiguous once a suite has been re-run. Without an earlier run it returns a `no_previous_run` status, not an error.
 4. The report has `added` and `removed` cases, `statusFlips`, and a `changed` list of
    `{ patientId, expressionName, before, after, kind }`. `kind` is `value-changed`,
    `expression-added` or `expression-removed`. The last two usually mean a define was added,

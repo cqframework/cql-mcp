@@ -6,6 +6,7 @@ import {
   AmbiguousRunRefError,
   contentHash,
   listRuns,
+  loadPointedRun,
   loadRun,
   pruneOldRuns,
   readLatestPointer,
@@ -18,6 +19,11 @@ import type { RunRecord } from '../../../src/testPipeline/testCaseModel.js';
 
 function mkRoot(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'resultStore-'));
+}
+
+/** Minimal run identity for updatePointers. */
+function pointerOf(hash: string, timestamp = '20260101T000000000Z') {
+  return { hash, timestamp };
 }
 
 function mkRun(overrides: Partial<RunRecord> = {}): RunRecord {
@@ -140,7 +146,7 @@ describe('testPipeline/resultStore', () => {
     it('writes latest-<suite>.json pointing at the run hash', () => {
       const root = mkRoot();
       try {
-        updatePointers(root, 'CMSDemo', 'h1');
+        updatePointers(root, 'CMSDemo', pointerOf('h1'));
         const ptr = readLatestPointer(root, 'CMSDemo');
         expect(ptr?.hash).to.equal('h1');
       } finally {
@@ -151,8 +157,8 @@ describe('testPipeline/resultStore', () => {
     it('rotates previous pointer on subsequent updates', () => {
       const root = mkRoot();
       try {
-        updatePointers(root, 'CMSDemo', 'h1');
-        updatePointers(root, 'CMSDemo', 'h2');
+        updatePointers(root, 'CMSDemo', pointerOf('h1'));
+        updatePointers(root, 'CMSDemo', pointerOf('h2'));
         expect(readLatestPointer(root, 'CMSDemo')?.hash).to.equal('h2');
         expect(readPreviousPointer(root, 'CMSDemo')?.hash).to.equal('h1');
       } finally {
@@ -163,7 +169,7 @@ describe('testPipeline/resultStore', () => {
     it('returns null when no previous run has been recorded', () => {
       const root = mkRoot();
       try {
-        updatePointers(root, 'CMSDemo', 'h1');
+        updatePointers(root, 'CMSDemo', pointerOf('h1'));
         expect(readPreviousPointer(root, 'CMSDemo')).to.equal(null);
       } finally {
         fs.rmSync(root, { recursive: true, force: true });
@@ -173,7 +179,7 @@ describe('testPipeline/resultStore', () => {
     it('readLatestPointer returns null on malformed JSON without throwing', () => {
       const root = mkRoot();
       try {
-        updatePointers(root, 'CMSDemo', 'h1'); // ensures dir exists
+        updatePointers(root, 'CMSDemo', pointerOf('h1')); // ensures dir exists
         const p = latestPointerPath(root, 'CMSDemo');
         fs.writeFileSync(p, '{not valid json', 'utf-8');
         expect(readLatestPointer(root, 'CMSDemo')).to.equal(null);
@@ -190,7 +196,7 @@ describe('testPipeline/resultStore', () => {
 
       const root = mkRoot();
       try {
-        updatePointers(root, 'CMSDemo', 'h1');
+        updatePointers(root, 'CMSDemo', pointerOf('h1'));
         const p = latestPointerPath(root, 'CMSDemo');
         fs.chmodSync(p, 0o000);
         let threw = false;
@@ -210,8 +216,8 @@ describe('testPipeline/resultStore', () => {
     it('per-suite pointers do not collide across suites', () => {
       const root = mkRoot();
       try {
-        updatePointers(root, 'A', 'hashA');
-        updatePointers(root, 'B', 'hashB');
+        updatePointers(root, 'A', pointerOf('hashA'));
+        updatePointers(root, 'B', pointerOf('hashB'));
         expect(readLatestPointer(root, 'A')?.hash).to.equal('hashA');
         expect(readLatestPointer(root, 'B')?.hash).to.equal('hashB');
       } finally {
@@ -222,7 +228,7 @@ describe('testPipeline/resultStore', () => {
     it('sanitizes suite names in pointer file paths', () => {
       const root = mkRoot();
       try {
-        updatePointers(root, 'Suite With Spaces', 'h1');
+        updatePointers(root, 'Suite With Spaces', pointerOf('h1'));
         const dir = path.join(root, '.cql-debug', 'test-runs');
         const files = fs.readdirSync(dir);
         expect(files.some((f) => f.startsWith('latest-Suite_With_Spaces'))).to.equal(true);
@@ -265,7 +271,7 @@ describe('testPipeline/resultStore', () => {
       try {
         const realHash = 'f'.repeat(64);
         saveRun(root, mkRun({ hash: realHash }));
-        updatePointers(root, 'CMSDemo', realHash);
+        updatePointers(root, 'CMSDemo', pointerOf(realHash));
         const all = listRuns(root);
         expect(all).to.have.length(1);
         expect(all[0].hash).to.equal(realHash);
@@ -595,7 +601,7 @@ describe('testPipeline/resultStore', () => {
           root,
           mkRun({ timestamp: '20260101T000000000Z', hash: oldHash }),
         );
-        updatePointers(root, 'CMSDemo', oldHash);
+        updatePointers(root, 'CMSDemo', pointerOf(oldHash));
         // Many unrelated runs to overflow keepLast.
         for (let i = 0; i < 10; i++) {
           saveRun(
@@ -612,6 +618,152 @@ describe('testPipeline/resultStore', () => {
         expect(loadRun(root, oldHash)?.hash).to.equal(oldHash);
         // Pointer file still readable.
         expect(readLatestPointer(root, 'CMSDemo')?.hash).to.equal(oldHash);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe('re-runs sharing a hash (cqframework/cql-mcp#5)', () => {
+    const H = 'ab'.repeat(32);
+    const T1 = '2026-03-01T100000000Z';
+    const T2 = '2026-03-01T110000000Z';
+    const T3 = '2026-03-01T120000000Z';
+    const val = (v: string) => [
+      { patientId: 'p1', status: 'passed' as const, expressions: [{ name: 'X', value: v }], errors: [] },
+    ];
+    function saveReRun(root: string, timestamp: string, v: string, suiteName = 'CMSDemo'): RunRecord {
+      const run = mkRun({ hash: H, timestamp, suiteName, cases: val(v) });
+      saveRun(root, run);
+      updatePointers(root, suiteName, run);
+      return run;
+    }
+
+    it('updatePointers writes { hash, timestamp } and rotates latest to previous', () => {
+      const root = mkRoot();
+      try {
+        saveReRun(root, T1, '1');
+        saveReRun(root, T2, '2');
+        expect(JSON.parse(fs.readFileSync(latestPointerPath(root, 'CMSDemo'), 'utf-8'))).to.deep.equal({
+          hash: H,
+          timestamp: T2,
+        });
+        expect(readPreviousPointer(root, 'CMSDemo')).to.deep.equal({ hash: H, timestamp: T1 });
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('latest/previous pointers resolve to the newest and the one before, over three runs', () => {
+      const root = mkRoot();
+      try {
+        saveReRun(root, T1, '1');
+        saveReRun(root, T2, '2');
+        saveReRun(root, T3, '3');
+        const latest = loadPointedRun(root, readLatestPointer(root, 'CMSDemo')!);
+        const previous = loadPointedRun(root, readPreviousPointer(root, 'CMSDemo')!);
+        expect(latest?.timestamp).to.equal(T3);
+        expect(latest?.cases[0].expressions[0].value).to.equal('3');
+        expect(previous?.timestamp).to.equal(T2);
+        expect(previous?.cases[0].expressions[0].value).to.equal('2');
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('resolves a pointer timestamp in ISO form to the fs-safe run file', () => {
+      const root = mkRoot();
+      try {
+        saveRun(root, mkRun({ hash: H, timestamp: '2026-03-01T10:00:00.000Z', cases: val('1') }));
+        saveRun(root, mkRun({ hash: H, timestamp: '2026-03-01T11:00:00.000Z', cases: val('2') }));
+        const run = loadPointedRun(root, { hash: H, timestamp: '2026-03-01T10:00:00.000Z' });
+        expect(run?.cases[0].expressions[0].value).to.equal('1');
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('a pointer naming a missing run resolves to null', () => {
+      const root = mkRoot();
+      try {
+        saveReRun(root, T1, '1');
+        expect(loadPointedRun(root, { hash: H, timestamp: T3 })).to.equal(null);
+        expect(loadPointedRun(root, { hash: 'cd'.repeat(32), timestamp: T1 })).to.equal(null);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('a legacy { hash } pointer resolves to the newest run with that hash', () => {
+      const root = mkRoot();
+      try {
+        saveReRun(root, T2, '2');
+        saveReRun(root, T3, '3');
+        saveReRun(root, T1, '1'); // written last, but oldest
+        fs.writeFileSync(latestPointerPath(root, 'CMSDemo'), JSON.stringify({ hash: H }), 'utf-8');
+        const ptr0 = readLatestPointer(root, 'CMSDemo')!;
+        expect(ptr0).to.deep.equal({ hash: H });
+        expect(loadPointedRun(root, ptr0)?.timestamp).to.equal(T3);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('loadRun(fullHash) returns the newest exact match regardless of write or name order', () => {
+      const root = mkRoot();
+      try {
+        // Written newest-first, and the oldest has the lexically-smallest name, so neither
+        // readdir order nor write order is the answer.
+        saveRun(root, mkRun({ hash: H, timestamp: T3, cases: val('3') }));
+        saveRun(root, mkRun({ hash: H, timestamp: T1, cases: val('1') }));
+        saveRun(root, mkRun({ hash: H, timestamp: T2, cases: val('2') }));
+        expect(loadRun(root, H)?.timestamp).to.equal(T3);
+        expect(() => loadRun(root, H.slice(0, 8))).to.throw(AmbiguousRunRefError);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('loadRun(fullHash) compares mixed ISO and fs-safe timestamps by the same key', () => {
+      const root = mkRoot();
+      try {
+        saveRun(root, mkRun({ hash: H, timestamp: '2026-03-01T10:00:00.000Z', cases: val('1') }));
+        saveRun(root, mkRun({ hash: H, timestamp: '2026-03-01T110000000Z', cases: val('2') }));
+        expect(loadRun(root, H)?.cases[0].expressions[0].value).to.equal('2');
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('pruneOldRuns deletes unprotected re-runs and keeps exactly the pointer-named runs', () => {
+      const root = mkRoot();
+      try {
+        const stamps = ['2026-03-01T090000000Z', T1, T2, T3];
+        stamps.forEach((t, i) => saveReRun(root, t, String(i)));
+        const deleted = pruneOldRuns(root, 1, 'CMSDemo');
+        expect(deleted).to.equal(2);
+        expect(listRuns(root).map((r) => r.timestamp)).to.deep.equal([T3, T2]);
+        expect(loadPointedRun(root, readLatestPointer(root, 'CMSDemo')!)?.timestamp).to.equal(T3);
+        expect(loadPointedRun(root, readPreviousPointer(root, 'CMSDemo')!)?.timestamp).to.equal(T2);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('pruneOldRuns safety sweep keeps valid pointers and removes ones naming missing runs', () => {
+      const root = mkRoot();
+      try {
+        saveReRun(root, T1, '1');
+        saveReRun(root, T2, '2');
+        // previous -> run that does not exist
+        fs.writeFileSync(
+          path.join(path.dirname(latestPointerPath(root, 'CMSDemo')), 'previous-CMSDemo.json'),
+          JSON.stringify({ hash: H, timestamp: T3 }),
+          'utf-8',
+        );
+        pruneOldRuns(root, 10);
+        expect(readLatestPointer(root, 'CMSDemo')).to.deep.equal({ hash: H, timestamp: T2 });
+        expect(readPreviousPointer(root, 'CMSDemo')).to.equal(null);
       } finally {
         fs.rmSync(root, { recursive: true, force: true });
       }

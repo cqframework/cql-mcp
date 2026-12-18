@@ -134,8 +134,12 @@ export type ExpressionChangeKind = 'value-changed' | 'expression-added' | 'expre
 
 export interface DiffReport {
   suite: string;
+  /** Hash of run A. Re-runs of a suite share a hash, so use `runATimestamp` to tell runs apart. */
   runA: string;
+  /** Hash of run B. Re-runs of a suite share a hash, so use `runBTimestamp` to tell runs apart. */
   runB: string;
+  runATimestamp: string;
+  runBTimestamp: string;
   added: RunCaseResult[];
   removed: RunCaseResult[];
   changed: Array<{

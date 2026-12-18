@@ -64,6 +64,8 @@ export function diffRuns(
     suite: after.suiteName,
     runA: before.hash,
     runB: after.hash,
+    runATimestamp: before.timestamp,
+    runBTimestamp: after.timestamp,
     added,
     removed,
     changed,
