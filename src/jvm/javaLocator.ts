@@ -1,8 +1,28 @@
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { log } from '../log.js';
 
 export const REQUIRED_JDK_VERSION = 17;
+
+/**
+ * Upper bound for one `java -version` probe. Generous because a cold JVM start on a busy CI runner
+ * or a slow disk can take well over 15 s; it exists so that a hung `java` (a broken JAVA_HOME, a
+ * wrapper script waiting on input) cannot block start-up indefinitely.
+ */
+export const JAVA_PROBE_TIMEOUT_MS = 30_000;
+
+/** The subset of `spawnSync` the probe uses; injectable so tests need no real (slow) process. */
+export type JavaProbeSpawn = (
+  command: string,
+  args: string[],
+  options: { encoding: 'utf8'; timeout: number },
+) => { stdout?: string | null; stderr?: string | null; error?: Error };
+
+export interface JavaProbeOptions {
+  spawn?: JavaProbeSpawn;
+  timeoutMs?: number;
+}
 
 export interface JavaRuntime {
   javaPath: string;
@@ -47,9 +67,15 @@ export function whichInPath(bin: string, pathEnv: string | undefined): string | 
   return null;
 }
 
-export function readJavaMajorVersion(javaBinary: string): number | null {
-  const res = spawnSync(javaBinary, ['-version'], { encoding: 'utf8' });
+export function readJavaMajorVersion(javaBinary: string, opts: JavaProbeOptions = {}): number | null {
+  const spawn = opts.spawn ?? spawnSync;
+  const timeoutMs = opts.timeoutMs ?? JAVA_PROBE_TIMEOUT_MS;
+  const res = spawn(javaBinary, ['-version'], { encoding: 'utf8', timeout: timeoutMs });
   if (res.error) {
+    // Node reports a spawnSync timeout as an error with code ETIMEDOUT (the child is killed).
+    if ((res.error as NodeJS.ErrnoException).code === 'ETIMEDOUT') {
+      log.warn(`Java probe timed out after ${timeoutMs} ms; skipping this candidate`, { javaBinary });
+    }
     return null;
   }
   const output = `${res.stdout ?? ''}\n${res.stderr ?? ''}`;
@@ -68,13 +94,17 @@ export function parseJavaMajorVersion(versionOutput: string): number | null {
   return major;
 }
 
-export function findJavaRuntime(javaHomeOverride?: string): JavaRuntime | null {
-  for (const candidate of collectJavaCandidates(javaHomeOverride)) {
+export function findJavaRuntime(
+  javaHomeOverride?: string,
+  probe: JavaProbeOptions & { candidates?: string[] } = {},
+): JavaRuntime | null {
+  const candidates = probe.candidates ?? collectJavaCandidates(javaHomeOverride);
+  for (const candidate of candidates) {
     const resolved = resolveJavaBinary(candidate);
     if (!resolved) {
       continue;
     }
-    const version = readJavaMajorVersion(resolved);
+    const version = readJavaMajorVersion(resolved, probe);
     if (version !== null && version >= REQUIRED_JDK_VERSION) {
       return { javaPath: resolved, version };
     }

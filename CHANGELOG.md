@@ -17,6 +17,10 @@ releases are distributed as tarballs attached to
   session ended returns its terminated result (with `errors`) instead of "not active". When the
   launch itself fails, `cql_debug_start` returns `active: false` with that terminated result
   instead of `active: true` ([#3](https://github.com/cqframework/cql-mcp/issues/3)).
+- Java detection no longer waits indefinitely on a slow or hung `java`: each `java -version` probe
+  is limited to 30 seconds, and a candidate that times out is logged and skipped. The integration
+  test that starts a real JVM allows 60 seconds, so a cold start on a busy CI runner no longer
+  fails it ([#11](https://github.com/cqframework/cql-mcp/issues/11)).
 
 ## [0.1.0-rc.2] - 2026-11-12
 
