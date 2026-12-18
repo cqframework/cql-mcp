@@ -8,6 +8,8 @@ releases are distributed as tarballs attached to
 
 ## [Unreleased]
 
+## [0.1.0-rc.3] - 2026-12-18
+
 ### Added
 
 - An integration test that validates every library and runs every suite in the
@@ -18,6 +20,8 @@ releases are distributed as tarballs attached to
 
 ### Changed
 
+- The default language server is now 5.2.0 (was 5.0.0). 5.0.0 remains the minimum supported
+  version: it is the first release with the debug session socket-close fix.
 - The nightly restricted-network E2E run skips the scenario that downloads from the real Maven
   Central, which rate-limits shared GitHub runners; release tags and manual runs still include it.
   That scenario is retried once when Central answers 429 or 503
@@ -125,5 +129,6 @@ It is distributed from GitHub until the npm package is published.
 - A language server crash is reported in a readable sentence, with the exit code and restart
   behaviour.
 
+[0.1.0-rc.3]: https://github.com/cqframework/cql-mcp/compare/v0.1.0-rc.2...v0.1.0-rc.3
 [0.1.0-rc.2]: https://github.com/cqframework/cql-mcp/compare/v0.1.0-rc.1...v0.1.0-rc.2
 [0.1.0-rc.1]: https://github.com/cqframework/cql-mcp/releases/tag/v0.1.0-rc.1

@@ -15,7 +15,7 @@ export interface MavenCoords {
   type?: string;
 }
 
-export const DEFAULT_CQL_LS_VERSION = '5.0.0';
+export const DEFAULT_CQL_LS_VERSION = '5.2.0';
 export const DEFAULT_MAVEN_REPO = 'https://repo1.maven.org/maven2/';
 export const DEFAULT_DOWNLOAD_TIMEOUT_MS = 60_000;
 /** Minimum gap between onProgress callbacks; a final one is always sent. */
