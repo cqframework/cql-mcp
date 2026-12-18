@@ -25,6 +25,13 @@ releases are distributed as tarballs attached to
 
 ### Fixed
 
+- `cql_validate` no longer reports stale diagnostics. It accepts only diagnostics the language
+  server published after the content was synced, so broken CQL is no longer reported valid when
+  the compile is slow, and a fix no longer returns the previous content's errors. A wait that
+  times out now returns `timedOut: true` and `valid: null` with a note to retry, instead of
+  `valid: true`. A null View ELM result is reported as an error, and validations run one at a time.
+  The default `timeoutMs` is now 30000 (was 2000); calls still return as soon as diagnostics
+  arrive ([#4](https://github.com/cqframework/cql-mcp/issues/4)).
 - A resume (`cql_debug_continue`, `cql_debug_next`, `cql_debug_step_in`, `cql_debug_step_out`) no
   longer waits out `timeoutMs` and reports `timeout` when the debug session has already ended. The
   `terminated`/`exited` events a failed launch sends before its `launch` response are no longer

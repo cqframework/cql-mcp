@@ -31,6 +31,13 @@ export class LspClient {
   /** Cached diagnostics per normalized pathKey. */
   private readonly diagnostics = new Map<string, Diagnostic[]>();
 
+  /**
+   * Keys whose cached diagnostics were published after the most recent didOpen/didChange sent for
+   * that file (see markDiagnosticsStale). The LS publishes without a document version, so this
+   * is the only way to tell diagnostics for the current text from those of earlier text.
+   */
+  private readonly fresh = new Set<string>();
+
   /** Listeners notified on each publishDiagnostics event. */
   private readonly diagnosticListeners = new Set<(key: string, diagnostics: Diagnostic[]) => void>();
 
@@ -45,6 +52,7 @@ export class LspClient {
           // We overwrite rather than append so "0 issues" is cached.
           const list = params.diagnostics ?? [];
           this.diagnostics.set(key, list);
+          this.fresh.add(key);
           for (const listener of this.diagnosticListeners) {
             listener(key, list);
           }
@@ -84,37 +92,58 @@ export class LspClient {
   }
 
   /**
-   * Wait for diagnostics for a file to arrive or settle.
-   *
-   * If a notification arrives, resets a quiescence timer (default 100ms) to ensure
-   * multi-stage compiler updates settle before resolving. If no notification arrives
-   * within `timeoutMs`, resolves with whatever is currently cached (or empty array).
+   * Record that the server was just sent new text (didOpen/didChange) for a file, so whatever is
+   * cached for it belongs to earlier content. waitForDiagnostics then ignores the cache until the
+   * server publishes again.
    */
-  waitForDiagnostics(fileOrUri: string, timeoutMs = 2000, quiescenceMs = 100): Promise<Diagnostic[]> {
+  markDiagnosticsStale(fileOrUri: string): void {
+    const filePath = fileOrUri.startsWith('file:') ? uriToPath(fileOrUri) : fileOrUri;
+    this.fresh.delete(pathKey(filePath));
+  }
+
+  /**
+   * Wait for diagnostics published after the file's most recent sync.
+   *
+   * - If fresh diagnostics are already cached (for example the content was unchanged since they
+   *   were published), resolves immediately with them.
+   * - Otherwise waits for a publish; each publish resets a quiescence timer (default 100ms) so
+   *   multi-stage compiler updates settle before resolving.
+   * - If nothing fresh arrives within `timeoutMs`, resolves with `timedOut: true` and an empty
+   *   list. Stale cached diagnostics are never returned.
+   */
+  waitForDiagnostics(
+    fileOrUri: string,
+    timeoutMs = 30000,
+    quiescenceMs = 100,
+  ): Promise<{ diagnostics: Diagnostic[]; timedOut: boolean }> {
     const filePath = fileOrUri.startsWith('file:') ? uriToPath(fileOrUri) : fileOrUri;
     const targetKey = pathKey(filePath);
 
-    return new Promise<Diagnostic[]>((resolve) => {
+    if (this.fresh.has(targetKey)) {
+      return Promise.resolve({ diagnostics: this.diagnostics.get(targetKey) ?? [], timedOut: false });
+    }
+
+    return new Promise((resolve) => {
       let quiescenceTimer: NodeJS.Timeout | null = null;
       let overallTimer: NodeJS.Timeout | null = null;
 
-      const finish = () => {
+      const finish = (timedOut: boolean) => {
         if (quiescenceTimer) clearTimeout(quiescenceTimer);
         if (overallTimer) clearTimeout(overallTimer);
         this.diagnosticListeners.delete(onDiag);
-        resolve(this.diagnostics.get(targetKey) ?? []);
+        resolve({ diagnostics: timedOut ? [] : (this.diagnostics.get(targetKey) ?? []), timedOut });
       };
 
       const onDiag = (key: string) => {
         if (key === targetKey) {
           if (quiescenceTimer) clearTimeout(quiescenceTimer);
-          quiescenceTimer = setTimeout(finish, quiescenceMs);
+          quiescenceTimer = setTimeout(() => finish(false), quiescenceMs);
         }
       };
 
       this.diagnosticListeners.add(onDiag);
 
-      overallTimer = setTimeout(finish, timeoutMs);
+      overallTimer = setTimeout(() => finish(true), timeoutMs);
     });
   }
 

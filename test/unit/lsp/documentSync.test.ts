@@ -20,6 +20,10 @@ class FakeClient implements NotificationSink {
   sendNotification(method: string, params?: unknown): void {
     this.sent.push({ method, params });
   }
+  stale: string[] = [];
+  markDiagnosticsStale(file: string): void {
+    this.stale.push(file);
+  }
   methods(): string[] {
     return this.sent.map((s) => s.method);
   }
@@ -292,6 +296,16 @@ describe('documentSync', () => {
       fs.writeFileSync(file, 'library Probe\n\ndefine "A": 1\n');
     });
     afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    it('marks diagnostics stale on open and change, but not when unchanged', () => {
+      const c = new FakeClient();
+      syncCqlDocument(c, file);
+      expect(c.stale).to.deep.equal([file]);
+      syncCqlDocument(c, file);
+      expect(c.stale).to.have.length(1);
+      syncCqlDocument(c, file, 'library Probe\n\ndefine "B": 2\n');
+      expect(c.stale).to.deep.equal([file, file]);
+    });
 
     it('sends didOpen with version 1 the first time', () => {
       const c = new FakeClient();

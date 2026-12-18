@@ -49,17 +49,18 @@ describe('lsp/diagnosticsAccumulator', () => {
     });
 
     const received = await client.waitForDiagnostics(testFile, 500, 20);
-    expect(received).to.deep.equal([diag1]);
+    expect(received).to.deep.equal({ diagnostics: [diag1], timedOut: false });
     expect(client.getDiagnostics(testFile)).to.deep.equal([diag1]);
 
     // Now send empty array to clear
+    client.markDiagnosticsStale(testFile);
     server.sendNotification('textDocument/publishDiagnostics', {
       uri: testUri,
       diagnostics: [],
     });
 
     const cleared = await client.waitForDiagnostics(testFile, 500, 20);
-    expect(cleared).to.deep.equal([]);
+    expect(cleared).to.deep.equal({ diagnostics: [], timedOut: false });
     expect(client.getDiagnostics(testFile)).to.deep.equal([]);
   });
 
@@ -103,10 +104,10 @@ describe('lsp/diagnosticsAccumulator', () => {
     });
 
     const finalResult = await waitPromise;
-    expect(finalResult).to.deep.equal([finalDiag]);
+    expect(finalResult).to.deep.equal({ diagnostics: [finalDiag], timedOut: false });
   });
 
-  it('resolves with cached or empty array on timeout when no notifications arrive', async () => {
+  it('reports a timeout with no diagnostics when no notifications arrive', async () => {
     const channel = createChannel();
     const created = LspClient.create(
       new StreamMessageReader(channel.client.read),
@@ -118,7 +119,79 @@ describe('lsp/diagnosticsAccumulator', () => {
 
     const testFile = '/test/path/NoNotifs.cql';
     const result = await client.waitForDiagnostics(testFile, 40, 10);
-    expect(result).to.deep.equal([]);
+    expect(result).to.deep.equal({ diagnostics: [], timedOut: true });
+  });
+
+  describe('freshness after a sync', () => {
+    const errDiag = (message: string): Diagnostic => ({
+      message,
+      severity: DiagnosticSeverity.Error,
+      range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+    });
+
+    async function setup() {
+      const channel = createChannel();
+      const created = LspClient.create(
+        new StreamMessageReader(channel.client.read),
+        new StreamMessageWriter(channel.client.write),
+      );
+      client = created.client;
+      const server = createServerConnection(channel.server);
+      serverDispose = () => server.dispose();
+      const publish = (file: string, diagnostics: Diagnostic[]) =>
+        server.sendNotification('textDocument/publishDiagnostics', { uri: pathToUri(file), diagnostics });
+      return { lsp: created.client, publish };
+    }
+
+    it('does not return a cached pre-sync entry; times out instead', async () => {
+      const { lsp, publish } = await setup();
+      const file = path.join(os.tmpdir(), 'fresh', 'A.cql');
+      publish(file, [errDiag('old')]);
+      await lsp.waitForDiagnostics(file, 500, 10);
+
+      lsp.markDiagnosticsStale(file);
+      const result = await lsp.waitForDiagnostics(file, 60, 10);
+      expect(result).to.deep.equal({ diagnostics: [], timedOut: true });
+      // The raw cache is still readable; only the wait refuses to treat it as current.
+      expect(lsp.getDiagnostics(file)).to.have.length(1);
+    });
+
+    it('returns a publish that arrives after the sync', async () => {
+      const { lsp, publish } = await setup();
+      const file = path.join(os.tmpdir(), 'fresh', 'B.cql');
+      publish(file, [errDiag('old')]);
+      await lsp.waitForDiagnostics(file, 500, 10);
+
+      lsp.markDiagnosticsStale(file);
+      const waiting = lsp.waitForDiagnostics(file, 500, 10);
+      publish(file, [errDiag('new')]);
+      const result = await waiting;
+      expect(result.timedOut).to.equal(false);
+      expect(result.diagnostics.map((d) => d.message)).to.deep.equal(['new']);
+    });
+
+    it('answers immediately when fresh diagnostics are already cached', async () => {
+      const { lsp, publish } = await setup();
+      const file = path.join(os.tmpdir(), 'fresh', 'C.cql');
+      publish(file, [errDiag('current')]);
+      await lsp.waitForDiagnostics(file, 500, 10);
+
+      const started = Date.now();
+      const result = await lsp.waitForDiagnostics(file, 5000, 500);
+      expect(Date.now() - started).to.be.lessThan(250);
+      expect(result.diagnostics.map((d) => d.message)).to.deep.equal(['current']);
+      expect(result.timedOut).to.equal(false);
+    });
+
+    it('is not satisfied by diagnostics for another file', async () => {
+      const { lsp, publish } = await setup();
+      const a = path.join(os.tmpdir(), 'fresh', 'D.cql');
+      const other = path.join(os.tmpdir(), 'fresh', 'E.cql');
+      lsp.markDiagnosticsStale(a);
+      const waiting = lsp.waitForDiagnostics(a, 80, 10);
+      publish(other, [errDiag('not mine')]);
+      expect(await waiting).to.deep.equal({ diagnostics: [], timedOut: true });
+    });
   });
 
   // Diagnostics arrive keyed by file URI and are looked up by path; both must reach the same key.
@@ -146,7 +219,7 @@ describe('lsp/diagnosticsAccumulator', () => {
       const file = path.join(os.tmpdir(), 'my-ig', 'input', 'cql', 'Measure.cql');
       server.sendNotification('textDocument/publishDiagnostics', { uri: pathToUri(file), diagnostics: [diag] });
 
-      expect(await lsp.waitForDiagnostics(file, 500, 20)).to.deep.equal([diag]);
+      expect((await lsp.waitForDiagnostics(file, 500, 20)).diagnostics).to.deep.equal([diag]);
       expect(lsp.getDiagnostics(path.relative(process.cwd(), file))).to.deep.equal([diag]);
     });
   });
@@ -160,7 +233,7 @@ describe('lsp/diagnosticsAccumulator', () => {
       });
 
       const received = await lsp.waitForDiagnostics('C:\\projects\\my-ig\\input\\cql\\Measure.cql', 500, 20);
-      expect(received).to.deep.equal([diag]);
+      expect(received.diagnostics).to.deep.equal([diag]);
       // Forward slash and lower-case drive letter.
       expect(lsp.getDiagnostics('c:/projects/my-ig/input/cql/Measure.cql')).to.deep.equal([diag]);
     });
@@ -173,7 +246,7 @@ describe('lsp/diagnosticsAccumulator', () => {
       });
 
       const received = await lsp.waitForDiagnostics('C:\\projects\\my-ig\\input\\cql\\Measure.cql', 500, 20);
-      expect(received).to.deep.equal([diag]);
+      expect(received.diagnostics).to.deep.equal([diag]);
     });
   });
 });
