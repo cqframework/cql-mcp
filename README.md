@@ -165,6 +165,8 @@ npm run test:integration   # requires CQL_LS_JAR_PATH pointing at a real jar
 | `npm run smoke` | End-to-end MCP stdio smoke (requires `CQL_LS_JAR_PATH`) |
 | `npm run test:e2e` | Restricted-network E2E: docker compose with an internal network, a private Reposilite mirror, squid and a TLS-intercepting proxy (needs Docker; scenario B downloads from the real Maven Central) |
 
+To publish a release, follow [docs/release-checklist.md](docs/release-checklist.md).
+
 ### Test content
 
 `test/content/` is a git submodule of
