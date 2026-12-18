@@ -10,6 +10,13 @@ import { log } from '../log.js';
 
 export type StepGranularity = 'ast' | 'cql';
 
+/** A CQL parameter value for a debug session; `type` is optional, as for the other tools. */
+export interface DebugParameter {
+  name: string;
+  type?: string;
+  value: string;
+}
+
 export interface DebugLaunchArgs {
   cqlFile: string;
   fhirVersion?: string;
@@ -18,7 +25,7 @@ export interface DebugLaunchArgs {
   terminologyUri?: string;
   rootDir?: string;
   optionsPath?: string;
-  parameters?: Record<string, unknown>;
+  parameters?: DebugParameter[];
   stepGranularity?: StepGranularity;
   /** 1-indexed line numbers to set on `cqlFile` before `launch`/`configurationDone`.
    *  Uses the LS's pre-launch breakpoints fallback (path-keyed, migrated once
@@ -530,7 +537,16 @@ export class DapSession {
     if (terminologyUri) out.terminologyUri = pathToUri(terminologyUri);
     if (rootDir) out.rootDir = pathToUri(rootDir);
     if (optionsPath) out.optionsPath = pathToUri(optionsPath);
-    if (args.parameters) out.parameters = args.parameters;
+    // The language server reads `parameters` as a list of
+    // { parameterName, parameterType, parameterValue } (DebugLaunchArgs in its DebugModel.kt).
+    // Any other shape fails to parse there and the session ends without a response.
+    if (args.parameters) {
+      out.parameters = args.parameters.map((p) => ({
+        parameterName: p.name,
+        ...(p.type ? { parameterType: p.type } : {}),
+        parameterValue: p.value,
+      }));
+    }
     return out;
   }
 

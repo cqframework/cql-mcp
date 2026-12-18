@@ -1,4 +1,4 @@
-import type { DapSession, DebugLaunchArgs, StepGranularity } from '../dap/dapSession.js';
+import type { DapSession, DebugLaunchArgs, DebugParameter, StepGranularity } from '../dap/dapSession.js';
 import { GET_VERSION_INFO } from '../lsp/lspCommands.js';
 import { z } from 'zod';
 import { cqlParameterSchema } from './schemas.js';
@@ -55,19 +55,20 @@ function extractString(args: Record<string, unknown>, key: string): string | und
 
 /**
  * `cql_debug_start.parameters` accepts the documented `[{ name, type, value }]` form (as the other
- * tools take) and the older `{ name: value }` object; both become the `{ name: value }` object the
- * DAP launch request carries (ADR-0004 §2.2).
+ * tools take) and the older `{ name: value }` object; both become the `[{ name, type, value }]`
+ * list (ADR-0004 §2.2). The object form carries no type, and its values become strings.
  */
-export function normalizeParameters(raw: unknown): Record<string, unknown> | undefined {
+export function normalizeParameters(raw: unknown): DebugParameter[] | undefined {
   if (Array.isArray(raw)) {
-    const out: Record<string, unknown> = {};
-    for (const p of raw as Array<{ name: string; value: unknown }>) {
-      out[p.name] = p.value;
-    }
-    return out;
+    return raw as DebugParameter[];
   }
   if (raw && typeof raw === 'object') {
-    return raw as Record<string, unknown>;
+    // The language server reads every value as CQL text, so non-string values are written out here.
+    // Sent as a JSON number, `5` became a Decimal: `Offset + 1` failed with Add(Decimal, Integer).
+    return Object.entries(raw as Record<string, unknown>).map(([name, value]) => ({
+      name,
+      value: typeof value === 'string' ? value : String(value),
+    }));
   }
   return undefined;
 }

@@ -306,22 +306,25 @@ describe('server (McpServer + adapter)', () => {
       return { r, calls };
     };
 
-    it('the documented [{ name, type, value }] form is normalized to { name: value }', async () => {
+    it('the documented [{ name, type, value }] form is passed through', async () => {
       const { r, calls } = await start([
         { name: 'MeasurementPeriodStart', type: 'DateTime', value: '2025-01-01' },
         { name: 'Count', value: '3' },
       ]);
       expect(r.isError, r.text).to.equal(false);
-      expect((calls.start[0] as { parameters: unknown }).parameters).to.deep.equal({
-        MeasurementPeriodStart: '2025-01-01',
-        Count: '3',
-      });
+      expect((calls.start[0] as { parameters: unknown }).parameters).to.deep.equal([
+        { name: 'MeasurementPeriodStart', type: 'DateTime', value: '2025-01-01' },
+        { name: 'Count', value: '3' },
+      ]);
     });
 
-    it('the { name: value } form still works and is passed through', async () => {
+    it('the { name: value } form still works and is normalized to [{ name, value }]', async () => {
       const { r, calls } = await start({ Count: 3, Flag: true });
       expect(r.isError, r.text).to.equal(false);
-      expect((calls.start[0] as { parameters: unknown }).parameters).to.deep.equal({ Count: 3, Flag: true });
+      expect((calls.start[0] as { parameters: unknown }).parameters).to.deep.equal([
+        { name: 'Count', value: '3' },
+        { name: 'Flag', value: 'true' },
+      ]);
     });
 
     it('rejects other shapes', async () => {

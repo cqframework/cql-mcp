@@ -7,7 +7,7 @@ import type {
   DapVariable,
   DapEvaluationResult,
 } from '../../../src/dap/dapSession.js';
-import { buildDebugTools, debugVersionWarning } from '../../../src/tools/debugTools.js';
+import { buildDebugTools, debugVersionWarning, normalizeParameters } from '../../../src/tools/debugTools.js';
 import { invalidArgNames } from '../../helpers/toolsContract.js';
 
 interface FakeSession extends Pick<
@@ -216,6 +216,44 @@ describe('debugTools', () => {
     const res = await tool.handler({} as never, {});
     expect(res).to.deep.equal({ active: false });
     expect(session.isActive).to.equal(false);
+  });
+
+  describe('parameters (cql_debug_start)', () => {
+    it('keeps the [{ name, type, value }] list, with and without type', () => {
+      expect(
+        normalizeParameters([
+          { name: 'Offset', type: 'Integer', value: '5' },
+          { name: 'Label', value: "'a'" },
+        ]),
+      ).to.deep.equal([
+        { name: 'Offset', type: 'Integer', value: '5' },
+        { name: 'Label', value: "'a'" },
+      ]);
+    });
+
+    it('turns the { name: value } object into the list, without type', () => {
+      expect(normalizeParameters({ Offset: '5', Label: "'a'" })).to.deep.equal([
+        { name: 'Offset', value: '5' },
+        { name: 'Label', value: "'a'" },
+      ]);
+    });
+
+    it('writes non-string values of the object form as strings', () => {
+      expect(normalizeParameters({ Offset: 5, Flag: true })).to.deep.equal([
+        { name: 'Offset', value: '5' },
+        { name: 'Flag', value: 'true' },
+      ]);
+    });
+
+    it('returns undefined when no parameters are given', () => {
+      expect(normalizeParameters(undefined)).to.equal(undefined);
+    });
+
+    it('omits parameters when not provided', async () => {
+      const session = makeFakeSession();
+      await findTool('cql_debug_start', session).handler({} as never, { cqlFile: '/x/lib.cql' });
+      expect(session.startedWith).to.not.have.property('parameters');
+    });
   });
 
   describe('stepGranularity validation (cql_debug_start)', () => {
