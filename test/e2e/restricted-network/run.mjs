@@ -109,9 +109,14 @@ if (sc.settings) {
   );
 }
 
+// Upstream throttling (Maven Central rate-limits shared CI runner IPs), not a cql-mcp failure.
+const RATE_LIMIT = /\bHTTP (429|503)\b/;
+const EX_TEMPFAIL = 75;
+
 let client;
 let transport;
 let stderr = '';
+let runtimeError = '';
 const toolText = [];
 try {
   if (scenario === 'A' || scenario === 'C2') await waitForMirror();
@@ -166,6 +171,7 @@ try {
     if (Date.now() > deadline) break;
     await new Promise((r) => setTimeout(r, 100));
   }
+  runtimeError = s.runtime.error ?? '';
   const sawJarPhase = observed.some((r) => r.state === 'resolving' && (r.phase === 'jar' || r.download));
   const urls = observed.filter((r) => r.download).map((r) => new URL(r.download.url).host);
 
@@ -218,4 +224,8 @@ check('5. log file was written (leak check is meaningful)', logText.length > 0);
 fs.rmSync(home, { recursive: true, force: true });
 const failed = results.filter((r) => !r.ok);
 console.log(`\nscenario ${scenario}: ${results.length - failed.length}/${results.length} checks passed`);
-process.exit(failed.length === 0 ? 0 : 1);
+// Exit 75 (EX_TEMPFAIL) when a success scenario failed only because the upstream throttled us, so
+// orchestrate.mjs can retry it instead of reporting a regression.
+const rateLimited = sc.outcome === 'success' && failed.length > 0 && RATE_LIMIT.test(runtimeError);
+if (rateLimited) console.log('scenario was rate-limited by the upstream repository (HTTP 429/503)');
+process.exit(failed.length === 0 ? 0 : rateLimited ? EX_TEMPFAIL : 1);

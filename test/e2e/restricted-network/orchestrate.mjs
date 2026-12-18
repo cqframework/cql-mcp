@@ -2,7 +2,8 @@
 // network, runs scenarios A, B, C1, C2 and D in the client container, and checks assertion 4 (proxy
 // logs) after each. Usage: node orchestrate.mjs [--only A,C1] [--skip-b]
 //
-// Env: E2E_LS_JAR (use this jar instead of the cache/Central), CQL_LS_VERSION.
+// Env: E2E_LS_JAR (use this jar instead of the cache/Central), CQL_LS_VERSION, E2E_SKIP_B=1 (same as
+// --skip-b), E2E_RATE_LIMIT_RETRY_MS (pause before retrying a rate-limited scenario B; default 60000).
 import { spawnSync } from 'node:child_process';
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
@@ -19,6 +20,9 @@ const args = process.argv.slice(2);
 const onlyIdx = args.indexOf('--only');
 const only = onlyIdx >= 0 ? args[onlyIdx + 1].split(',') : null;
 const skipB = args.includes('--skip-b') || process.env.E2E_SKIP_B === '1';
+// run.mjs exit code for "upstream throttled us" (see run.mjs).
+const EX_TEMPFAIL = 75;
+const RATE_LIMIT_RETRY_MS = Number(process.env.E2E_RATE_LIMIT_RETRY_MS) || 60_000;
 
 function sh(cmd, argv, opts = {}) {
   const r = spawnSync(cmd, argv, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, ...opts });
@@ -114,12 +118,24 @@ try {
     { id: 'D', squid: 'none', mitm: 0 },
   ].filter((s) => (only ? only.includes(s.id) : !(skipB && s.id === 'B')));
 
+  const runScenario = (id) => sh('docker', [...compose, 'run', '--rm', '-T', 'client', 'node', '/e2e/run.mjs', id], { stdio: 'inherit', timeout: 20 * 60_000 });
+
   for (const s of plan) {
     console.log(`\n===== scenario ${s.id} =====`);
     clear();
-    const r = sh('docker', [...compose, 'run', '--rm', '-T', 'client', 'node', '/e2e/run.mjs', s.id], { stdio: 'inherit', timeout: 20 * 60_000 });
+    let r = runScenario(s.id);
+    // Only B talks to the real Maven Central, which rate-limits shared CI runner IPs. run.mjs exits
+    // EX_TEMPFAIL for an upstream 429/503; retry once after a pause rather than report a regression.
+    if (r.status === EX_TEMPFAIL && s.id === 'B') {
+      console.log(`\nscenario ${s.id} was rate-limited; retrying once in ${RATE_LIMIT_RETRY_MS / 1000} s`);
+      await new Promise((res) => setTimeout(res, RATE_LIMIT_RETRY_MS));
+      console.log(`\n===== scenario ${s.id} (retry) =====`);
+      clear();
+      r = runScenario(s.id);
+    }
     const problems = [];
-    if (r.status !== 0) problems.push(`run.mjs exited ${r.status}`);
+    if (r.status === EX_TEMPFAIL) problems.push('run.mjs was rate-limited by the upstream repository (HTTP 429/503)');
+    else if (r.status !== 0) problems.push(`run.mjs exited ${r.status}`);
 
     const sq = squidLog();
     if (s.squid === 'none' && sq.length) problems.push(`4. squid log should be empty, has ${sq.length} entries`);
