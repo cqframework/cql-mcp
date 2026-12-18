@@ -185,7 +185,7 @@
   },
   {
     "name": "cql_validate",
-    "description": "Validates a CQL file or in-memory CQL content for syntax and type errors without executing patient bundles, returning compiler diagnostics and translation errors.",
+    "description": "Validates a CQL file or in-memory CQL content for syntax and type errors without executing patient bundles, returning compiler diagnostics and translation errors. If the compiler does not answer within timeoutMs, the result has timedOut: true and valid: null (unknown, not valid): retry with a larger timeoutMs.",
     "required": [
       "cqlFile"
     ],
@@ -212,8 +212,8 @@
       },
       "timeoutMs": {
         "type": "number",
-        "description": "Maximum milliseconds to wait for compiler diagnostics. Defaults to 2000.",
-        "default": 2000
+        "description": "Maximum milliseconds to wait for compiler diagnostics. Defaults to 30000. Returns as soon as diagnostics arrive; large libraries with includes can take over 10 seconds on a cold compile.",
+        "default": 30000
       }
     }
   },

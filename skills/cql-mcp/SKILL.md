@@ -53,7 +53,8 @@ use the CQL skills instead.
   (`List<FHIR.Encounter>`, `Interval<DateTime>`), so you don't have to infer them.
 - **Validate first.** `cql_validate` answers syntax and type errors without loading patient data
   or starting an evaluation. Pass `content` to check an edit before saving it. It waits for the
-  compiler's diagnostics, bounded by `timeoutMs` (and `quiescenceMs`).
+  compiler's diagnostics, bounded by `timeoutMs` (default 30000, and `quiescenceMs`). If the
+  result has `timedOut: true` (`valid: null`), validity is unknown: retry with a larger `timeoutMs`.
 - **Run second.** Run only once validation is clean.
 
 ## Playbooks

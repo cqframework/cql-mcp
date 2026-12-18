@@ -28,6 +28,11 @@ import { pathToUri } from '../workspace/paths.js';
 
 export interface NotificationSink {
   sendNotification(method: string, params?: unknown): void;
+  /**
+   * Called by syncCqlDocument after it sends didOpen/didChange, so the client can stop treating
+   * diagnostics cached for the file as current. Optional: sinks that don't track diagnostics omit it.
+   */
+  markDiagnosticsStale?(cqlFile: string): void;
 }
 
 interface DocState {
@@ -178,6 +183,7 @@ export function syncCqlDocument(client: NotificationSink, cqlFile: string, text?
       textDocument: { uri, languageId: 'cql', version: 1, text: body },
     });
     s.docs.set(uri, { version: 1, text: body });
+    client.markDiagnosticsStale?.(cqlFile);
     return 'opened';
   }
   if (prev.text === body) {
@@ -189,5 +195,6 @@ export function syncCqlDocument(client: NotificationSink, cqlFile: string, text?
     contentChanges: [{ text: body }],
   });
   s.docs.set(uri, { version, text: body });
+  client.markDiagnosticsStale?.(cqlFile);
   return 'changed';
 }
