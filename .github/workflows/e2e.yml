@@ -2,7 +2,8 @@ name: E2E (restricted network)
 
 # Layer 3: the packed tarball on a simulated corporate network (docker compose). Ubuntu only,
 # because GitHub's macOS and Windows runners cannot run Linux containers. Scenario B downloads
-# from the real Maven Central through the squid proxy.
+# from the real Maven Central through the squid proxy. Central rate-limits shared runner IPs, so
+# the nightly run skips B; release tags and manual runs keep it (with one retry on HTTP 429/503).
 on:
   schedule:
     - cron: '17 3 * * *'
@@ -30,3 +31,5 @@ jobs:
           path: test/e2e/restricted-network/.work/jar-cache
           key: cql-ls-server-jar-${{ steps.ls.outputs.version }}
       - run: npm run test:e2e
+        env:
+          E2E_SKIP_B: ${{ github.event_name == 'schedule' && '1' || '' }}
