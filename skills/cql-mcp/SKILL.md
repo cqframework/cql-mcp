@@ -135,7 +135,9 @@ function was resolved. `xml` is the default.
   `note`, `unverifiedBreakpoints` and `errors` (the `Error` entries from re-running the library
   with the launch settings). Read `errors` first: a compile failure, such as a missing `rootDir`,
   looks the same as breakpoints that never hit. With no breakpoints set the `note` is
-  "terminated (no breakpoints set)".
+  "terminated (no breakpoints set)". If the session ended before the resume (for example the
+  launch failed), the next resume returns this result at once; the one after it reports that no
+  session is active.
 - **Timeouts are not errors.** `cql_debug_continue`, `cql_debug_next`, `cql_debug_step_in` and
   `cql_debug_step_out` wait up to 30 seconds (`timeoutMs` overrides) and then return
   `event: "timeout"` with the session still alive and paused.

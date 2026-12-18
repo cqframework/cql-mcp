@@ -229,7 +229,8 @@ export function buildDebugTools(session: DapSession): Tool[] {
         'so cql_debug_start can be called again without cql_debug_stop. If it terminates without ever ' +
         'stopping although breakpoints were set, the result has a note, unverifiedBreakpoints, and errors ' +
         '(Error entries from re-running the library with the launch settings); with no breakpoints set the ' +
-        'note is "terminated (no breakpoints set)".',
+        'note is "terminated (no breakpoints set)". If the session already ended before this call (for ' +
+        'example the launch failed), it returns that terminated result at once.',
       annotations: STATEFUL,
       inputSchema: {
         threadId: z.number().int().default(1),

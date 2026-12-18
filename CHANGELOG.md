@@ -6,6 +6,17 @@ All notable changes to `@cqframework/cql-mcp` are recorded here. The format foll
 releases are distributed as tarballs attached to
 [GitHub releases](https://github.com/cqframework/cql-mcp/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- A resume (`cql_debug_continue`, `cql_debug_next`, `cql_debug_step_in`, `cql_debug_step_out`) no
+  longer waits out `timeoutMs` and reports `timeout` when the debug session has already ended. The
+  `terminated`/`exited` events a failed launch sends before its `launch` response are no longer
+  missed, a socket close or `exited` now ends a waiting resume, and the first resume after a
+  session ended returns its terminated result (with `errors`) instead of "not active"
+  ([#3](https://github.com/cqframework/cql-mcp/issues/3)).
+
 ## [0.1.0-rc.2] - 2026-11-12
 
 ### Added

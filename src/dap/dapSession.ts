@@ -56,6 +56,10 @@ interface SessionState {
   everStopped: boolean;
   /** Latest known breakpoints, keyed by LS id (or path:line when the LS sent no id). */
   breakpoints: Map<string, { line: number; path?: string; verified: boolean }>;
+  /** The debuggee terminated/exited or the DAP socket closed. Set even before launch resolves. */
+  ended: boolean;
+  /** A resume has already returned this session's terminated result. */
+  endReported: boolean;
 }
 
 export interface DapScope {
@@ -123,6 +127,12 @@ export class DapSession {
   protected client: DapClient | null = null;
   protected state: SessionState | null = null;
   /**
+   * A session that ended (debuggee terminated, or the socket closed) before any resume reported
+   * it, for example because the launch failed. The next resume returns its terminated result once
+   * instead of "not active"; start() and stop() clear it.
+   */
+  protected endedState: SessionState | null = null;
+  /**
    * Monotonic counter incremented on every resume() call. Each resume race
    * captures its own generation in a closure; listeners and the timer gate
    * themselves on `myGeneration === resumeGeneration` so a late `stopped`
@@ -160,6 +170,7 @@ export class DapSession {
     if (this.isActive) {
       throw new Error('debug session already active; call cql_debug_stop first');
     }
+    this.endedState = null;
     await this.ls.ensureReady();
 
     const port = await this.requestDebugPort();
@@ -169,7 +180,13 @@ export class DapSession {
     log.info('DAP dial', { port });
 
     const client = this.dapClientFactory();
-    const state: SessionState = { launch: args, everStopped: false, breakpoints: new Map() };
+    const state: SessionState = {
+      launch: args,
+      everStopped: false,
+      breakpoints: new Map(),
+      ended: false,
+      endReported: false,
+    };
     this.state = state;
     try {
       await client.connect(port);
@@ -186,6 +203,10 @@ export class DapSession {
     }
 
     this.trackState(client, state);
+    // Before launch: the LS answers `launch` only after a failed launch has already sent
+    // `terminated`/`exited` (CqlDebugServer.launch runs the whole launch before completing), so a
+    // listener attached after the launch response would miss them.
+    this.watchForEnd(client, state);
     try {
       await client.send('initialize', {
         clientID: 'cql-mcp',
@@ -210,8 +231,15 @@ export class DapSession {
       const launchP = client.send('launch', launchArgs);
       const cfgP = client.send('configurationDone', {});
       await Promise.all([launchP, cfgP]);
+      if (state.ended) {
+        // The session ended during launch (typically the library failed to compile or evaluate).
+        // Keep its result for the next resume and release the connection.
+        log.info('DAP session ended during launch', { cqlFile: args.cqlFile });
+        this.retainEnded(state);
+        void this.disconnectAndDispose(client);
+        return;
+      }
       this.client = client;
-      this.endWhenFinished(client);
       log.info('DAP session launched', { cqlFile: args.cqlFile });
     } catch (err) {
       await client.dispose();
@@ -297,9 +325,19 @@ export class DapSession {
   }
 
   async stop(): Promise<void> {
+    this.endedState = null;
     if (!this.client) return;
     const client = this.client;
     this.client = null;
+    await this.disconnectAndDispose(client);
+  }
+
+  /** Sends `disconnect` (failures are logged, not thrown), waits briefly for the socket, disposes. */
+  private async disconnectAndDispose(client: DapClient): Promise<void> {
+    if (!client.isConnected()) {
+      await client.dispose();
+      return;
+    }
     try {
       await client.send('disconnect', { terminateDebuggee: true });
     } catch (err) {
@@ -427,22 +465,38 @@ export class DapSession {
    * false and cql_debug_start works again without a cql_debug_stop first. On `terminated`/`exited`
    * the session is stopped normally (DAP expects the client to send `disconnect`). On socket close
    * (for example the language server went away) there is no one to disconnect from, so the client
-   * is just disposed. Events from an earlier session's client are ignored.
+   * is just disposed. Either way `state.ended` is set, even before the launch has resolved, and the
+   * session is kept for the next resume (see endedState) unless a resume already reported it.
+   * Events from an earlier session's client are ignored.
    */
-  private endWhenFinished(client: DapClient): void {
+  private watchForEnd(client: DapClient, state: SessionState): void {
     const onDone = (): void => {
-      if (this.client === client) {
-        void this.stop();
-      }
+      state.ended = true;
+      if (this.client !== client) return;
+      this.client = null;
+      this.retainEnded(state);
+      void this.disconnectAndDispose(client);
     };
     client.once('terminated', onDone);
     client.once('exited', onDone);
     client.once('end', () => {
+      state.ended = true;
       if (this.client !== client) return;
       this.client = null;
+      this.retainEnded(state);
       void client.dispose();
       log.info('DAP session ended: socket closed');
     });
+  }
+
+  private retainEnded(state: SessionState): void {
+    if (!state.endReported) this.endedState = state;
+  }
+
+  /** Marks `state`'s end as reported, so it is not returned again by a later resume. */
+  private consumeEnded(state: SessionState): void {
+    state.endReported = true;
+    if (this.endedState === state) this.endedState = null;
   }
 
   private buildLaunchArgs(args: DebugLaunchArgs): Record<string, unknown> {
@@ -477,8 +531,13 @@ export class DapSession {
   /**
    * Common resume-op logic. Sends the DAP request and races the next
    * `stopped` event (followed by `stackTrace` to obtain the topFrame) against
-   * `terminated` and a bounded timeout. Timeout is NOT an error: the session
-   * stays valid and paused, and the caller may retry the same resume later.
+   * the session ending (`terminated`, `exited`, or the DAP socket closing) and
+   * a bounded timeout. Timeout is NOT an error: the session stays valid and
+   * paused, and the caller may retry the same resume later.
+   *
+   * A session that already ended (for example during launch) is reported at
+   * once with its terminated result, and only once: the resume after that
+   * throws "not active" as before.
    *
    * Each call captures a generation token (this.resumeGeneration is
    * incremented atomically before any listeners are attached). All settle
@@ -492,9 +551,20 @@ export class DapSession {
     threadId: number,
     timeoutMs: number | undefined,
   ): Promise<DapStopEvent> {
-    this.assertActive();
+    if (!this.client) {
+      const ended = this.endedState;
+      if (ended) {
+        this.consumeEnded(ended);
+        return this.terminatedResult(ended);
+      }
+      this.assertActive();
+    }
     const client = this.client!;
     const state = this.state;
+    if (state?.ended) {
+      this.consumeEnded(state);
+      return this.terminatedResult(state);
+    }
     const wait = timeoutMs ?? this.defaultResumeTimeoutMs;
     const myGeneration = ++this.resumeGeneration;
     const isCurrent = (): boolean => myGeneration === this.resumeGeneration;
@@ -519,11 +589,16 @@ export class DapSession {
           resolve({ event: 'stopped', reason, threadId: tid });
         }
       };
-      const onTerminated = async (): Promise<void> => {
+      const onEnded = async (): Promise<void> => {
         if (settled || !isCurrent()) return;
         settled = true;
         cleanup();
-        resolve(state ? await this.terminatedResult(state) : { event: 'terminated' });
+        if (!state) {
+          resolve({ event: 'terminated' });
+          return;
+        }
+        this.consumeEnded(state);
+        resolve(await this.terminatedResult(state));
       };
       const timer = setTimeout(() => {
         if (settled || !isCurrent()) return;
@@ -535,11 +610,15 @@ export class DapSession {
       const cleanup = (): void => {
         clearTimeout(timer);
         client.off('stopped', onStopped);
-        client.off('terminated', onTerminated);
+        client.off('terminated', onEnded);
+        client.off('exited', onEnded);
+        client.off('end', onEnded);
       };
 
       client.on('stopped', onStopped);
-      client.on('terminated', onTerminated);
+      client.on('terminated', onEnded);
+      client.on('exited', onEnded);
+      client.on('end', onEnded);
 
       client.send(method, { threadId }).catch((err: Error) => {
         if (settled || !isCurrent()) return;
