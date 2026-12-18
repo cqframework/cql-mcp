@@ -146,9 +146,10 @@ describe('IG layout integration (real JVM)', () => {
     const broken = path.join(projectRoot, 'test', 'fixtures', 'malformed', 'BrokenLibrary.cql');
     const session = new DapSession({ ls: proc!, resumeTimeoutMs: 30_000 });
     try {
-      await session.start({ cqlFile: broken });
-      await session.setBreakpoints(broken, [4]);
-      const ev = await session.continue(1);
+      // The LS may send terminated/exited before or after its launch response (it varies by
+      // platform), so the terminated result comes from start() or from the first resume (#3).
+      const ended = await session.start({ cqlFile: broken, breakpoints: [4] });
+      const ev = ended ?? (await session.continue(1));
       expect(ev.event).to.equal('terminated');
       expect(ev.note).to.contain('terminated without stopping');
       expect(ev.errors).to.be.an('array').that.is.not.empty;

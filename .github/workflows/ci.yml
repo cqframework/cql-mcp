@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
 
+# A new push to a pull request cancels that pull request's older run, so superseded runs don't hold
+# runners (macOS runners are scarce). Runs on main are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ${{ matrix.os }}
@@ -13,6 +19,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         node: [22, 24]
+        # GitHub's macOS arm64 runners are capacity-constrained: queued macOS jobs were often never
+        # picked up and were cancelled after 15 minutes ("The job was not acquired by Runner of type
+        # hosted even after multiple attempts"). macOS runs only the minimum supported Node version;
+        # Ubuntu and Windows cover both.
+        exclude:
+          - os: macos-latest
+            node: 24
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -27,3 +40,49 @@ jobs:
       - run: npm run typecheck
       - run: npm run test:unit
       - run: npm run test:net
+
+  # The integration tests run the tools against a real cql-language-server and the cql-test-content
+  # submodule. They skip without the jar, Java or the submodule, so here any skipped test fails the
+  # job (--forbid-pending).
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Read the pinned language server version
+        id: ls
+        run: |
+          version=$(sed -nE "s/^export const DEFAULT_CQL_LS_VERSION = '([^']+)';.*/\1/p" src/jvm/jarInstaller.ts)
+          test -n "$version" || { echo "::error::DEFAULT_CQL_LS_VERSION not found in src/jvm/jarInstaller.ts"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # Maven Central rate-limits shared GitHub runners (#8), so the jar is downloaded once per
+      # version and cached.
+      - name: Cache the language server jar
+        id: jar-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/cql-ls-jar
+          key: cql-ls-server-${{ steps.ls.outputs.version }}
+      - name: Download the language server jar
+        if: steps.jar-cache.outputs.cache-hit != 'true'
+        env:
+          LS_VERSION: ${{ steps.ls.outputs.version }}
+        run: |
+          base="https://repo1.maven.org/maven2/org/opencds/cqf/cql/ls/cql-ls-server/$LS_VERSION/cql-ls-server-$LS_VERSION"
+          mkdir -p ~/cql-ls-jar
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 15 -o ~/cql-ls-jar/cql-ls-server.jar "$base.jar"
+          expected=$(curl -fsSL --retry 5 --retry-all-errors --retry-delay 15 "$base.jar.sha1" | cut -c1-40)
+          echo "$expected  $HOME/cql-ls-jar/cql-ls-server.jar" | sha1sum -c -
+      - run: npm ci
+      - name: Integration tests (any skipped test fails the job)
+        run: CQL_LS_JAR_PATH="$HOME/cql-ls-jar/cql-ls-server.jar" npm run test:integration -- --forbid-pending

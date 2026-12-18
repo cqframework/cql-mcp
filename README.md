@@ -180,7 +180,9 @@ git submodule update --init
 ```
 
 The test content suite skips when the jar, Java or `test/content/ig.ini` is
-missing, so a checkout without the submodule still passes.
+missing, so a checkout without the submodule still passes. CI's `integration`
+job checks out the submodule and the pinned language server jar, and fails if
+any integration test skips.
 
 To try the content by hand, start the server from source with the submodule
 as its workspace:
