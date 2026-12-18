@@ -1,7 +1,7 @@
 import type { DapSession, DebugLaunchArgs, DebugParameter, StepGranularity } from '../dap/dapSession.js';
 import { GET_VERSION_INFO } from '../lsp/lspCommands.js';
 import { z } from 'zod';
-import { cqlParameterSchema } from './schemas.js';
+import { cqlParameterObjectSchema, cqlParameterSchema } from './schemas.js';
 import { buildWithin, fitPrefix, jsonLength, maxCharsOf, maxCharsSchema, MAX_LISTED_OMISSIONS } from './outputLimit.js';
 import type { McpContext, Tool } from './defs.js';
 import { STATEFUL } from './annotations.js';
@@ -186,10 +186,10 @@ export function buildDebugTools(session: DapSession): Tool[] {
           .optional()
           .describe('AST-level stepping when "ast", CQL-line-level otherwise (default "cql")'),
         parameters: z
-          .union([z.array(cqlParameterSchema), z.record(z.string(), z.unknown())])
+          .union([z.array(cqlParameterSchema), cqlParameterObjectSchema])
           .optional()
           .describe(
-            'CQL parameter values: an array of { name, type, value } (preferred, as for cql_execute), or an object keyed by name',
+            'CQL parameter values: an array of { name, type, value } (preferred, as for cql_execute), or an object keyed by name whose values are strings, numbers, booleans or null',
           ),
         breakpoints: z
           .array(z.number().int())

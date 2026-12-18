@@ -25,6 +25,10 @@ releases are distributed as tarballs attached to
 
 ### Fixed
 
+- `cql_debug_start` rejects an object or array value in the object form of `parameters`, naming the
+  parameter (`value must be a string, number, boolean or null at parameters.Offset`). It used to send
+  `[object Object]` or `1,2` to the language server, so the launch failed without pointing at the
+  parameter ([#15](https://github.com/cqframework/cql-mcp/issues/15)).
 - `cql_test_diff` with `previous` and `latest` no longer reports an empty diff after a suite is
   re-run. Re-runs of a suite share a hash, so the pointers now record the run's timestamp, and
   `latest`/`previous` resolve to those exact runs. A full hash resolves to its newest run, and

@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import type { CqlLsProcess } from '../jvm/cqlLsProcess.js';
 import { EXECUTE_CQL, startDebugSession } from '../lsp/lspCommands.js';
 import type { ExecuteCqlResponse } from '../lsp/protocol.js';
+import type { CqlParameter } from '../tools/schemas.js';
 import { buildExecuteCqlRequest, igDefaultsFor, openCqlFile } from '../tools/executeCqlTool.js';
 import { DapClient, DapError, type DapResponse } from './dapClient.js';
 import { libraryNameOf, pathToUri } from '../workspace/paths.js';
@@ -11,11 +12,7 @@ import { log } from '../log.js';
 export type StepGranularity = 'ast' | 'cql';
 
 /** A CQL parameter value for a debug session; `type` is optional, as for the other tools. */
-export interface DebugParameter {
-  name: string;
-  type?: string;
-  value: string;
-}
+export type DebugParameter = CqlParameter;
 
 export interface DebugLaunchArgs {
   cqlFile: string;
