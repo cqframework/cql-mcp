@@ -29,7 +29,7 @@ npx -y --package=<tarball-url> cql-mcp
 
 where `<tarball-url>` is
 `https://github.com/cqframework/cql-mcp/releases/download/v<version>/cqframework-cql-mcp-<version>.tgz`,
-for example with `<version>` set to `0.1.0-rc.1`. The `--package=… cql-mcp` form is required:
+for example with `<version>` set to `0.1.0-rc.3`. The `--package=… cql-mcp` form is required:
 `npx` doesn't run a tarball URL given on its own. To upgrade, change `<version>` to a newer release.
 
 Once the npm package is published, the launch command becomes `npx -y @cqframework/cql-mcp`.
@@ -165,6 +165,8 @@ npm run test:integration   # requires CQL_LS_JAR_PATH pointing at a real jar
 | `npm run smoke` | End-to-end MCP stdio smoke (requires `CQL_LS_JAR_PATH`) |
 | `npm run test:e2e` | Restricted-network E2E: docker compose with an internal network, a private Reposilite mirror, squid and a TLS-intercepting proxy (needs Docker; scenario B downloads from the real Maven Central) |
 
+To publish a release, follow [docs/release-checklist.md](docs/release-checklist.md).
+
 ### Test content
 
 `test/content/` is a git submodule of
@@ -188,7 +190,7 @@ To try the content by hand, start the server from source with the submodule
 as its workspace:
 
 ```sh
-CQL_MCP_WORKSPACE=<repo>/test/content CQL_LS_VERSION=5.1.0 \
+CQL_MCP_WORKSPACE=<repo>/test/content CQL_LS_VERSION=5.2.0 \
   node dist/src/index.js
 # or use a local jar instead of CQL_LS_VERSION
 CQL_MCP_WORKSPACE=<repo>/test/content CQL_LS_JAR_PATH=<path-to-jar> \
@@ -213,7 +215,7 @@ Drives `initialize`, `tools/list`, a `cql_test_run_file` invocation, and a `cql_
 | Var | Default | Purpose |
 |---|---|---|
 | `CQL_LS_JAR_PATH` | (see [Restricted networks](#restricted-networks)) | Path to a pre-built `cql-ls-server-*.jar`. Bypasses all other sources. |
-| `CQL_LS_VERSION` | `5.0.0` | Maven version to download if no local jar. 5.0.0 is the first release with the LS DebugSession socket-close fix (`bf40a031`, 2026-09-17); `cql_debug_start` warns when the LS is older. |
+| `CQL_LS_VERSION` | `5.2.0` | Maven version to download if no local jar. 5.0.0 is the minimum: the first release with the LS DebugSession socket-close fix (`bf40a031`, 2026-09-17); `cql_debug_start` warns when the LS is older. |
 | `CQL_LS_MAVEN_REPO` | (unset) | Maven base URL to download the jar from first. Maven Central is still tried last. Credentials in the URL (`https://user:pw@host/`) are sent as Basic auth to this repo only. |
 | `CQL_LS_MAVEN_USERNAME` / `CQL_LS_MAVEN_PASSWORD` | (unset) | Basic-auth credentials for `CQL_LS_MAVEN_REPO` only. |
 | `CQL_LS_MAVEN_SETTINGS` | `~/.m2/settings.xml` | Maven settings file to read mirrors and server credentials from. |

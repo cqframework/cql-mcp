@@ -48,7 +48,7 @@ Facts that shape the decision:
 ### 2.1 Don't bundle the jar; pin a released version
 
 The npm package contains no jar. cql-mcp resolves exactly one LS version at runtime: the
-`DEFAULT_CQL_LS_VERSION` constant (a released version, currently `5.0.0`), unless the user sets
+`DEFAULT_CQL_LS_VERSION` constant (a released version, currently `5.2.0`), unless the user sets
 `CQL_LS_VERSION`. A `-SNAPSHOT` version is never downloaded; SNAPSHOTs only work through
 `CQL_LS_JAR_PATH`.
 

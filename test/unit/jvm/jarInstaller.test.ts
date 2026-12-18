@@ -174,8 +174,8 @@ describe('jvm/jarInstaller', () => {
       expect(DEFAULT_CQL_LS_VERSION).to.match(/^\d+\.\d+\.\d+$/);
     });
 
-    it('defaults to LS 5.0.0', () => {
-      expect(DEFAULT_CQL_LS_VERSION).to.equal('5.0.0');
+    it('defaults to LS 5.2.0', () => {
+      expect(DEFAULT_CQL_LS_VERSION).to.equal('5.2.0');
     });
 
     it('builds a maven2-style URL', () => {
