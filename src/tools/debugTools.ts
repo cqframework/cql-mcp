@@ -1,7 +1,7 @@
 import type { DapSession, DebugLaunchArgs, DebugParameter, StepGranularity } from '../dap/dapSession.js';
 import { GET_VERSION_INFO } from '../lsp/lspCommands.js';
 import { z } from 'zod';
-import { cqlParameterSchema } from './schemas.js';
+import { cqlParameterObjectSchema, cqlParameterSchema, type ScalarParameterValue } from './schemas.js';
 import { buildWithin, fitPrefix, jsonLength, maxCharsOf, maxCharsSchema, MAX_LISTED_OMISSIONS } from './outputLimit.js';
 import type { McpContext, Tool } from './defs.js';
 import { STATEFUL } from './annotations.js';
@@ -65,7 +65,7 @@ export function normalizeParameters(raw: unknown): DebugParameter[] | undefined 
   if (raw && typeof raw === 'object') {
     // The language server reads every value as CQL text, so non-string values are written out here.
     // Sent as a JSON number, `5` became a Decimal: `Offset + 1` failed with Add(Decimal, Integer).
-    return Object.entries(raw as Record<string, unknown>).map(([name, value]) => ({
+    return Object.entries(raw as Record<string, ScalarParameterValue>).map(([name, value]) => ({
       name,
       value: typeof value === 'string' ? value : String(value),
     }));
@@ -186,10 +186,10 @@ export function buildDebugTools(session: DapSession): Tool[] {
           .optional()
           .describe('AST-level stepping when "ast", CQL-line-level otherwise (default "cql")'),
         parameters: z
-          .union([z.array(cqlParameterSchema), z.record(z.string(), z.unknown())])
+          .union([z.array(cqlParameterSchema), cqlParameterObjectSchema])
           .optional()
           .describe(
-            'CQL parameter values: an array of { name, type, value } (preferred, as for cql_execute), or an object keyed by name',
+            'CQL parameter values: an array of { name, type, value } (preferred, as for cql_execute), or an object keyed by name whose values are strings, numbers, booleans or null',
           ),
         breakpoints: z
           .array(z.number().int())

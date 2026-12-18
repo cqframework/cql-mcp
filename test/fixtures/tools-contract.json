@@ -250,7 +250,7 @@
         "type": "string"
       },
       "parameters": {
-        "description": "CQL parameter values: an array of { name, type, value } (preferred, as for cql_execute), or an object keyed by name",
+        "description": "CQL parameter values: an array of { name, type, value } (preferred, as for cql_execute), or an object keyed by name whose values are strings, numbers, booleans or null",
         "anyOf": [
           {
             "type": "array",

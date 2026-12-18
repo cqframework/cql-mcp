@@ -147,7 +147,7 @@ function was resolved. `xml` is the default.
   `maxChars`; the dropped ones are listed in `omittedVariables`, so fetch a subtree instead.
 - **Parameters.** `cql_debug_start`, `cql_execute` and the test-run tools take
   `parameters` as `[{ name, type, value }]`, with `value` as a string. `cql_debug_start` also
-  accepts an object keyed by parameter name.
+  accepts an object keyed by parameter name, with string, number, boolean or null values.
 
 ## Output size
 

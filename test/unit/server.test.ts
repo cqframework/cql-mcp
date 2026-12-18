@@ -327,6 +327,32 @@ describe('server (McpServer + adapter)', () => {
       ]);
     });
 
+    it('the object form accepts string, number, boolean and null values', async () => {
+      const { r, calls } = await start({ S: 'abc', N: 1.5, B: false, Z: null });
+      expect(r.isError, r.text).to.equal(false);
+      expect((calls.start[0] as { parameters: unknown }).parameters).to.deep.equal([
+        { name: 'S', value: 'abc' },
+        { name: 'N', value: '1.5' },
+        { name: 'B', value: 'false' },
+        { name: 'Z', value: 'null' },
+      ]);
+    });
+
+    it('the object form rejects an object value, naming the parameter and the allowed types', async () => {
+      const { r, calls } = await start({ Offset: { a: 1 } });
+      expect(r.isError).to.equal(true);
+      expect(r.text).to.include('value must be a string, number, boolean or null at parameters.Offset');
+      expect(calls.start).to.have.length(0);
+    });
+
+    it('the object form rejects an array value, naming the parameter and the allowed types', async () => {
+      const { r, calls } = await start({ Ok: 1, Ids: [1, 2] });
+      expect(r.isError).to.equal(true);
+      expect(r.text).to.include('value must be a string, number, boolean or null at parameters.Ids');
+      expect(r.text).to.not.include('parameters.Ok');
+      expect(calls.start).to.have.length(0);
+    });
+
     it('rejects other shapes', async () => {
       const { r, calls } = await start('Count=3');
       expect(r.isError).to.equal(true);
