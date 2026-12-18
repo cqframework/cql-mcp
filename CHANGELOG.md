@@ -22,6 +22,12 @@ releases are distributed as tarballs attached to
   Central, which rate-limits shared GitHub runners; release tags and manual runs still include it.
   That scenario is retried once when Central answers 429 or 503
   ([#8](https://github.com/cqframework/cql-mcp/issues/8)).
+- CI runs the integration tests against the pinned language server jar (downloaded from Maven
+  Central once per version and cached) and the `test/content` submodule, on Ubuntu, for every pull
+  request and push to `main`; a skipped integration test fails the job
+  ([#16](https://github.com/cqframework/cql-mcp/issues/16)).
+- CI runs macOS on Node 22 only, and a new push to a pull request cancels its older run: GitHub's
+  macOS runners often never picked up queued jobs, which were cancelled after 15 minutes.
 
 ### Fixed
 
