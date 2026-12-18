@@ -121,7 +121,7 @@ export async function runFile(
   });
 
   saveRun(deps.workspaceRoot, run);
-  updatePointers(deps.workspaceRoot, suiteName, run.hash);
+  updatePointers(deps.workspaceRoot, suiteName, run);
   return run;
 }
 
@@ -213,7 +213,7 @@ export async function runSuite(
     libraryName,
   });
   saveRun(deps.workspaceRoot, run);
-  updatePointers(deps.workspaceRoot, args.suiteName, run.hash);
+  updatePointers(deps.workspaceRoot, args.suiteName, run);
   return run;
 }
 
@@ -365,7 +365,7 @@ function persistEmptyRun(
     libraryName: libraryNameOf(args.cqlFile),
   });
   saveRun(deps.workspaceRoot, run);
-  updatePointers(deps.workspaceRoot, args.suiteName, run.hash);
+  updatePointers(deps.workspaceRoot, args.suiteName, run);
   return run;
 }
 

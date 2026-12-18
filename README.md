@@ -326,9 +326,11 @@ Run records and per-suite pointers are stored under `<workspaceRoot>/.cql-debug/
 ```sh
 .cql-debug/test-runs/
   <fs-safe-ISO-timestamp>-<hash8>.json     # RunRecord (one per saveRun)
-  latest-<sanitized-suite>.json            # Pointer: { hash }
-  previous-<sanitized-suite>.json          # Pointer: { hash }
+  latest-<sanitized-suite>.json            # Pointer: { hash, timestamp }
+  previous-<sanitized-suite>.json          # Pointer: { hash, timestamp }
 ```
+
+The hash identifies the suite and its cases, not a single run, so every re-run of a suite on the same cases shares it. The pointer's `timestamp` names the exact run. Pointers written as `{ hash }` by older versions resolve to the newest run with that hash.
 
 Filenames use `fsSafeTimestamp` (strips `:` and `.`) so the same paths work on macOS, Linux, and Windows/NTFS. Suite names are sanitized via `sanitizeSuiteNameForFs` (preserves `[A-Za-z0-9._-]`, replaces others with `_`, caps length at 64).
 

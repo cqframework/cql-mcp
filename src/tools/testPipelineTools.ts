@@ -1,9 +1,11 @@
 import * as path from 'node:path';
 import type { CqlLsProcess } from '../jvm/cqlLsProcess.js';
 import { diffRunsOrNoPrevious } from '../testPipeline/diff.js';
+import type { RunRecord } from '../testPipeline/testCaseModel.js';
 import {
   listRuns as resultStoreListRuns,
   loadRun as resultStoreLoadRun,
+  loadPointedRun,
   readLatestPointer,
   readPreviousPointer,
 } from '../testPipeline/resultStore.js';
@@ -194,13 +196,13 @@ export const diffTool: Tool = {
       .string()
       .describe(
         'Hash prefix (8+ chars) or timestamp (or timestamp prefix) of the first run, as listed by cql_test_list_runs ' +
-          '(ISO form with ":" and "." also accepted, any case). Use "latest" or "previous" to use pointer files.',
+          '(ISO form with ":" and "." also accepted, any case). Use "latest" or "previous" to use pointer files (preferred; hash prefixes are ambiguous once a suite has been re-run).',
       ),
     runB: z
       .string()
       .describe(
         'Hash prefix (8+ chars) or timestamp (or timestamp prefix) of the second run, as listed by cql_test_list_runs ' +
-          '(ISO form with ":" and "." also accepted, any case). Use "latest" or "previous" to use pointer files.',
+          '(ISO form with ":" and "." also accepted, any case). Use "latest" or "previous" to use pointer files (preferred; hash prefixes are ambiguous once a suite has been re-run).',
       ),
     workspaceRoot: z
       .string()
@@ -216,36 +218,41 @@ export const diffTool: Tool = {
 
     // Only the pointer keywords are case-insensitive here; hashes and timestamps go to loadRun
     // as given, which does its own case-insensitive matching.
-    const resolveRef = (ref: string): string | null => {
+    // `latest`/`previous` resolve through the pointer (hash + timestamp), because re-runs of a suite
+    // share one hash. Anything else is a hash or timestamp ref for loadRun.
+    const loadRef = (ref: string): { run: RunRecord | null; label: string; noPointer: boolean } => {
       const keyword = ref.toLowerCase();
-      if (keyword === 'latest') {
-        return readLatestPointer(workspaceRoot, suiteName)?.hash ?? null;
+      if (keyword === 'latest' || keyword === 'previous') {
+        const ptr =
+          keyword === 'latest'
+            ? readLatestPointer(workspaceRoot, suiteName)
+            : readPreviousPointer(workspaceRoot, suiteName);
+        if (!ptr) return { run: null, label: ref, noPointer: true };
+        const label = ptr.timestamp ? `${ptr.hash.slice(0, 8)}@${ptr.timestamp}` : ptr.hash.slice(0, 8);
+        return { run: loadPointedRun(workspaceRoot, ptr), label, noPointer: false };
       }
-      if (keyword === 'previous') {
-        return readPreviousPointer(workspaceRoot, suiteName)?.hash ?? null;
-      }
-      return ref; // treat as hash or timestamp
+      return { run: resultStoreLoadRun(workspaceRoot, ref), label: ref.slice(0, 8), noPointer: false };
     };
 
-    const hashA = resolveRef(refA);
-    const hashB = resolveRef(refB);
-    if (!hashA || !hashB) {
+    const a = loadRef(refA);
+    const b = loadRef(refB);
+    if (a.noPointer || b.noPointer) {
       return {
         status: 'no_previous_run' as const,
         suite: suiteName,
-        message: !hashA
+        message: a.noPointer
           ? `No previous run found for ref "${args.runA}" in suite "${suiteName}".`
           : `No previous run found for ref "${args.runB}" in suite "${suiteName}".`,
       };
     }
 
-    const before = resultStoreLoadRun(workspaceRoot, hashA);
-    const after = resultStoreLoadRun(workspaceRoot, hashB);
+    const before = a.run;
+    const after = b.run;
     if (!before || !after) {
       throw new Error(
         `Could not load both runs for suite "${suiteName}": ` +
-          `runA=${hashA.slice(0, 8)} ${before ? 'OK' : 'MISSING'}, ` +
-          `runB=${hashB.slice(0, 8)} ${after ? 'OK' : 'MISSING'}`,
+          `runA=${a.label} ${before ? 'OK' : 'MISSING'}, ` +
+          `runB=${b.label} ${after ? 'OK' : 'MISSING'}`,
       );
     }
     return diffRunsOrNoPrevious(suiteName, before, after);

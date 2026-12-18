@@ -67,12 +67,18 @@ export function saveRun(rootDir: string, run: RunRecord): string {
 /**
  * Rotate the per-suite pointers: existing `latest-<suite>.json` (if any) is
  * copied to `previous-<suite>.json`, then a new `latest-<suite>.json` is
- * written pointing at `hash`.
+ * written pointing at the run (`{ hash, timestamp }`). The hash alone identifies
+ * the suite and its cases, not one run (re-runs share it), so the timestamp is
+ * what pins the pointer to a single run file.
  *
  * Idempotent: calling twice without an intervening saveRun produces the same
  * pointer state.
  */
-export function updatePointers(rootDir: string, suiteName: string, hash: string): void {
+export function updatePointers(
+  rootDir: string,
+  suiteName: string,
+  run: Pick<RunRecord, 'hash' | 'timestamp'>,
+): void {
   ensureStoreDir(rootDir);
   const latest = latestPointerPath(rootDir, suiteName);
   const previous = previousPointerPath(rootDir, suiteName);
@@ -80,11 +86,13 @@ export function updatePointers(rootDir: string, suiteName: string, hash: string)
     const oldContent = fs.readFileSync(latest, 'utf-8');
     fs.writeFileSync(previous, oldContent, 'utf-8');
   }
-  fs.writeFileSync(latest, JSON.stringify({ hash }), 'utf-8');
+  fs.writeFileSync(latest, JSON.stringify({ hash: run.hash, timestamp: run.timestamp }), 'utf-8');
 }
 
-interface PointerRecord {
+/** `timestamp` is absent in pointer files written before the fix for cqframework/cql-mcp#5. */
+export interface PointerRecord {
   hash: string;
+  timestamp?: string;
 }
 
 /** Read the latest pointer for a suite. Returns null if missing or malformed. */
@@ -113,7 +121,10 @@ function readPointerFile(filePath: string): PointerRecord | null {
   }
   try {
     const parsed = JSON.parse(raw) as PointerRecord;
-    return typeof parsed.hash === 'string' ? parsed : null;
+    if (typeof parsed.hash !== 'string') return null;
+    return typeof parsed.timestamp === 'string'
+      ? { hash: parsed.hash, timestamp: parsed.timestamp }
+      : { hash: parsed.hash };
   } catch {
     return null; // malformed JSON → treat as missing
   }
@@ -135,6 +146,17 @@ const RUN_FILE_RE = /^(.*)-([0-9a-fA-F]{8})\.json$/;
  */
 function timestampKey(t: string): string {
   return fsSafeTimestamp(t).toUpperCase();
+}
+
+function runIdentity(timestamp: string, hash: string): string {
+  return `${timestampKey(timestamp)}|${hash.toLowerCase()}`;
+}
+
+/** Newest-first comparator over run timestamps (fs-safe or ISO form). */
+function compareTimestampsDesc(a: string, b: string): number {
+  const ka = timestampKey(a);
+  const kb = timestampKey(b);
+  return ka < kb ? 1 : ka > kb ? -1 : 0;
 }
 
 export class AmbiguousRunRefError extends Error {
@@ -205,9 +227,12 @@ export function loadRun(
   // For a full 64-char hash, disambiguate by stored run.hash equality — that
   // field is the full SHA-256 (populated by contentHash in suiteRunner).
   if (isFullHash) {
-    const exact = candidates.find((c) => c.parsed.hash.toLowerCase() === hashOrTimestamp.toLowerCase());
-    if (exact) {
-      return exact.parsed;
+    // Re-runs share the hash, so several files can match: return the newest.
+    const exact = candidates
+      .filter((c) => c.parsed.hash.toLowerCase() === hashOrTimestamp.toLowerCase())
+      .sort((a, b) => compareTimestampsDesc(a.parsed.timestamp, b.parsed.timestamp));
+    if (exact.length > 0) {
+      return exact[0].parsed;
     }
     // Fall through to ambiguous-prefix path if no candidate's stored hash
     // actually matches (e.g. the prefix was a coincidental substring hit).
@@ -220,6 +245,36 @@ export function loadRun(
     );
   }
   return candidates[0].parsed;
+}
+
+/**
+ * Load the run a pointer names. With a timestamp, loads exactly that run
+ * (timestamp AND full hash must match). Without one (legacy `{ hash }`
+ * pointers), falls back to the newest run with that full hash. Returns null if
+ * no such run exists.
+ */
+export function loadPointedRun(rootDir: string, pointer: PointerRecord): RunRecord | null {
+  if (!pointer.timestamp) {
+    const hash = pointer.hash.toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(hash)) {
+      return loadRun(rootDir, pointer.hash);
+    }
+    return loadRun(rootDir, hash);
+  }
+  const dir = runStoreDir(rootDir);
+  if (!fs.existsSync(dir)) return null;
+  const wantTs = timestampKey(pointer.timestamp);
+  const wantHash = pointer.hash.toLowerCase();
+  for (const file of fs.readdirSync(dir)) {
+    const m = RUN_FILE_RE.exec(file);
+    if (!m) continue;
+    if (timestampKey(m[1]) !== wantTs || !wantHash.startsWith(m[2].toLowerCase())) continue;
+    const parsed = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf-8')) as RunRecord;
+    if (parsed.hash.toLowerCase() === wantHash && timestampKey(parsed.timestamp) === wantTs) {
+      return parsed;
+    }
+  }
+  return null;
 }
 
 /**
@@ -295,20 +350,25 @@ export function pruneOldRuns(
 
   let deleted = 0;
   for (const suite of suites) {
-    // Pointer-protected hashes for this suite (full 64-char, compared
-    // directly against RunSummary.hash which is also full-length).
-    const protectedHashes = new Set<string>();
-    const latestPtr = readLatestPointer(rootDir, suite);
-    if (latestPtr) {
-      protectedHashes.add(latestPtr.hash);
-    }
-    const previousPtr = readPreviousPointer(rootDir, suite);
-    if (previousPtr) {
-      protectedHashes.add(previousPtr.hash);
+    // Pointer-protected runs, by identity (timestamp + full hash). Re-runs share a hash, so
+    // protecting by hash alone would shield every re-run of the suite.
+    const protectedRuns = new Set<string>();
+    for (const ptr of [readLatestPointer(rootDir, suite), readPreviousPointer(rootDir, suite)]) {
+      if (!ptr) continue;
+      try {
+        const run = loadPointedRun(rootDir, ptr);
+        if (run) protectedRuns.add(runIdentity(run.timestamp, run.hash));
+      } catch (err) {
+        // A hand-edited pointer holding an ambiguous short prefix names no single run: nothing
+        // to protect (the safety sweep below leaves the pointer itself alone).
+        if (!(err instanceof AmbiguousRunRefError)) throw err;
+      }
     }
 
     const suiteRuns = allRuns.filter((r) => r.suiteName === suite);
-    const toDelete = suiteRuns.slice(keepLast).filter((r) => !protectedHashes.has(r.hash));
+    const toDelete = suiteRuns
+      .slice(keepLast)
+      .filter((r) => !protectedRuns.has(runIdentity(r.timestamp, r.hash)));
 
     for (const summary of toDelete) {
       const file = runRecordPath(rootDir, summary.timestamp, summary.hash);
@@ -340,7 +400,7 @@ export function pruneOldRuns(
           continue;
         }
         try {
-          if (loadRun(rootDir, ptr.hash) === null) {
+          if (loadPointedRun(rootDir, ptr) === null) {
             fs.unlinkSync(fullPath);
           }
         } catch (err) {

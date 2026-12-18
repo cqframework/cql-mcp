@@ -657,11 +657,11 @@
     "args": {
       "runA": {
         "type": "string",
-        "description": "Hash prefix (8+ chars) or timestamp (or timestamp prefix) of the first run, as listed by cql_test_list_runs (ISO form with \":\" and \".\" also accepted, any case). Use \"latest\" or \"previous\" to use pointer files."
+        "description": "Hash prefix (8+ chars) or timestamp (or timestamp prefix) of the first run, as listed by cql_test_list_runs (ISO form with \":\" and \".\" also accepted, any case). Use \"latest\" or \"previous\" to use pointer files (preferred; hash prefixes are ambiguous once a suite has been re-run)."
       },
       "runB": {
         "type": "string",
-        "description": "Hash prefix (8+ chars) or timestamp (or timestamp prefix) of the second run, as listed by cql_test_list_runs (ISO form with \":\" and \".\" also accepted, any case). Use \"latest\" or \"previous\" to use pointer files."
+        "description": "Hash prefix (8+ chars) or timestamp (or timestamp prefix) of the second run, as listed by cql_test_list_runs (ISO form with \":\" and \".\" also accepted, any case). Use \"latest\" or \"previous\" to use pointer files (preferred; hash prefixes are ambiguous once a suite has been re-run)."
       },
       "suiteName": {
         "type": "string",
