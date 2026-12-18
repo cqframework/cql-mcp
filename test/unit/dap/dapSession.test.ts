@@ -645,6 +645,33 @@ describe('dap/dapSession — launch defaults and termination reporting', () => {
     await stopSessionAndAckDisconnect(setup);
   });
 
+  it('sends parameters as the list the language server reads, with parameterType only when given', async () => {
+    const setup = makeFakeDap({ resumeTimeoutMs: 30 });
+    const promise = setup.session.start({
+      cqlFile,
+      parameters: [
+        { name: 'Offset', type: 'Integer', value: '5' },
+        { name: 'Label', value: "'a'" },
+      ],
+    });
+    await ackRequest(setup, 'initialize', 9001);
+    await ackRequest(setup, 'launch', 9002);
+    await ackRequest(setup, 'configurationDone', 9003);
+    await promise;
+    expect(launchArgsOf(setup).parameters).to.deep.equal([
+      { parameterName: 'Offset', parameterType: 'Integer', parameterValue: '5' },
+      { parameterName: 'Label', parameterValue: "'a'" },
+    ]);
+    await stopSessionAndAckDisconnect(setup);
+  });
+
+  it('sends no parameters when none are given', async () => {
+    const setup = makeFakeDap({ resumeTimeoutMs: 30 });
+    await startSession(setup, cqlFile);
+    expect(launchArgsOf(setup)).to.not.have.property('parameters');
+    await stopSessionAndAckDisconnect(setup);
+  });
+
   it('reports "terminated (no breakpoints set)" without re-running the library', async () => {
     const setup = makeFakeDap({ resumeTimeoutMs: 1000 });
     await startSession(setup, cqlFile);

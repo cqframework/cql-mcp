@@ -122,4 +122,34 @@ describe('debugSession integration (real JVM + DAP)', () => {
     expect(step1).to.have.property('result');
     expect(step1).to.have.property('variablesReference');
   });
+
+  it('applies launch parameters, with and without a type', async function () {
+    if (!available) {
+      this.skip();
+      return;
+    }
+    this.timeout(120_000);
+
+    proc ??= newProcess(java!, jar!, projectRoot);
+    await proc.ensureReady();
+    const cqlFile = fixture(path.join('debug', 'DebugParameters.cql'));
+
+    // "Offset Plus One" is `Offset + 1` on line 6, and Offset defaults to 1, so the result is 6
+    // only when the launch parameter Offset = 5 reaches the language server.
+    for (const offset of [{ name: 'Offset', type: 'Integer', value: '5' }, { name: 'Offset', value: '5' }]) {
+      await session?.stop();
+      session = new DapSession({ ls: proc, resumeTimeoutMs: 10_000 });
+      // start() resolves to undefined when the session launched, and to its terminated result
+      // when the launch ended the session.
+      const ended = await session.start({ cqlFile, parameters: [offset], breakpoints: [6] });
+      expect(ended, JSON.stringify(ended)).to.equal(undefined);
+
+      const stop = await session.continue(1);
+      expect(stop.event, JSON.stringify(offset)).to.equal('stopped');
+      expect(stop.topFrame?.line).to.equal(6);
+
+      const sum = await session.evaluate('Offset + 1', stop.topFrame!.id);
+      expect(sum.result, JSON.stringify(offset)).to.equal('6');
+    }
+  });
 });

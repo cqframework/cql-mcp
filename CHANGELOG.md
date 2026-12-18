@@ -37,6 +37,10 @@ releases are distributed as tarballs attached to
   is limited to 30 seconds, and a candidate that times out is logged and skipped. The integration
   test that starts a real JVM allows 60 seconds, so a cold start on a busy CI runner no longer
   fails it ([#11](https://github.com/cqframework/cql-mcp/issues/11)).
+- `cql_debug_start` with `parameters` no longer ends the debug session at launch. The launch
+  request now carries them as the list the language server reads (`parameterName`,
+  `parameterType`, `parameterValue`)
+  ([#2](https://github.com/cqframework/cql-mcp/issues/2)).
 
 ## [0.1.0-rc.2] - 2026-11-12
 
